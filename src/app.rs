@@ -1,5 +1,6 @@
-//! The egui front end: Monitors, Machines, Link, Updates and Log tabs.
+//! The egui front end: Monitors, Machines, Link, Updates, Log and Help tabs.
 
+mod help;
 mod machines;
 
 use std::collections::HashMap;
@@ -30,6 +31,7 @@ enum Tab {
     Link,
     Updates,
     Log,
+    Help,
 }
 
 pub struct App {
@@ -66,6 +68,7 @@ pub struct App {
     install_desktop: bool,
     desktop_shortcut: bool,
     uninstall_armed: bool,
+    help_filter: String,
 }
 
 fn tray_state(status: &LinkStatus, remote: bool) -> TrayState {
@@ -200,7 +203,12 @@ impl App {
             install_desktop: false,
             desktop_shortcut: install::has_desktop_shortcut(),
             uninstall_armed: false,
+            help_filter: String::new(),
         };
+        // First run (nothing configured yet): open on the guide.
+        if app.cfg.profiles.is_empty() && app.cfg.machines.is_empty() {
+            app.tab = Tab::Help;
+        }
         app.sync_discovery();
         if let Err(e) = &app.identity {
             app.push_log(format!(
@@ -909,6 +917,7 @@ impl eframe::App for App {
                 };
                 ui.selectable_value(&mut self.tab, Tab::Updates, updates);
                 ui.selectable_value(&mut self.tab, Tab::Log, "Log");
+                ui.selectable_value(&mut self.tab, Tab::Help, "Help");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (color, text) = match (&self.status, self.remote) {
                         (s, true) if s.is_connected() => {
@@ -935,6 +944,7 @@ impl eframe::App for App {
             }
             Tab::Updates => self.updates_ui(ui),
             Tab::Log => self.log_ui(ui),
+            Tab::Help => self.help_ui(ui),
         });
     }
 }

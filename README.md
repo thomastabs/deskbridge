@@ -31,6 +31,7 @@ two machines.
 | Remote lock screen, Wake-on-LAN | Implemented |
 | Single instance (a second launch opens the running one) | Implemented |
 | Installs as a Windows app: Start menu, Windows Search, Settings > Apps, icon | Implemented |
+| In-app Help tab (searchable guide) | Implemented |
 | Configurable hotkey, several clients at once | Not started |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
@@ -67,6 +68,7 @@ and publishes both. Installed copies pick the new version up automatically.
 
 ## Documentation
 
+- [Help](docs/HELP.md): the in-app guide (also the app's Help tab)
 - [Usage guide](docs/USAGE.md): setup, pairing, input codes, troubleshooting
 - [Architecture](docs/ARCHITECTURE.md): components, threads, protocol, security model
 - [Roadmap](docs/ROADMAP.md): milestones and open questions
