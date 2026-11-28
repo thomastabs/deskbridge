@@ -248,8 +248,6 @@ pub struct Config {
     /// The user dismissed the "install DeskBridge" banner.
     pub install_prompt_dismissed: bool,
     pub language: Language,
-    /// Order of the window's tabs, by key (missing tabs go at the end).
-    pub tab_order: Vec<String>,
     /// 0.5 migration ran (per-machine inputs and edges).
     pub migrated_v5: bool,
 }
@@ -277,7 +275,6 @@ impl Default for Config {
             discovery: true,
             install_prompt_dismissed: false,
             language: Language::System,
-            tab_order: Vec::new(),
             migrated_v5: false,
         }
     }
