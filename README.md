@@ -38,6 +38,10 @@ ThinkVision E24-29, and the link between a PC and a laptop works.
 | Window positions restored when the monitors come back | Implemented (0.5) |
 | File transfer from the app: send or drop files and folders | Implemented (0.5) |
 | Administrator mode (admin windows); log file; Portuguese interface | Implemented (0.5) |
+| Name on screen, file notices, tray menus per machine, Explorer "Send to", screenshots | Implemented (0.7) |
+| Back hotkey, wake on shortcut, edges paused in full-screen apps | Implemented (0.7) |
+| Brightness/contrast with Day/Night, monitor scenes, input tester, switch repair | Implemented (0.7) |
+| Pairing codes, settings export/import, copy diagnostics | Implemented (0.7) |
 | UAC prompts and the lock screen (needs a SYSTEM service) | Not planned for now |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.

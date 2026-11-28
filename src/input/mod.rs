@@ -30,6 +30,8 @@ pub enum HotkeyAction {
     Toggle,
     /// Go to this machine (by fingerprint), or back home if already there.
     Machine(String),
+    /// Back to the machine used before the current one.
+    Back,
 }
 
 /// What the host-side capture reports to the controller.

@@ -85,6 +85,54 @@ pub fn expand(paths: &[PathBuf]) -> Vec<Item> {
     out
 }
 
+/// Requests from Explorer's "Send to" menu: a second copy of DeskBridge
+/// writes one here and exits; the running copy picks it up.
+#[derive(Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct Queued {
+    pub fingerprint: String,
+    pub paths: Vec<PathBuf>,
+}
+
+pub fn outbox() -> PathBuf {
+    crate::identity::data_dir().join("outbox")
+}
+
+pub fn queue(dir: &Path, q: &Queued) -> anyhow::Result<()> {
+    fs::create_dir_all(dir)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let tmp = dir.join(format!("{stamp}-{}.tmp", std::process::id()));
+    fs::write(&tmp, serde_json::to_vec(q)?)?;
+    // Renamed into place so the reader never sees half a file.
+    fs::rename(&tmp, tmp.with_extension("json"))?;
+    Ok(())
+}
+
+/// Takes (and deletes) every queued request, oldest first.
+pub fn take_queued(dir: &Path) -> Vec<Queued> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    files.sort();
+    files
+        .into_iter()
+        .filter_map(|p| {
+            let q = fs::read(&p)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok());
+            let _ = fs::remove_file(&p);
+            q
+        })
+        .collect()
+}
+
 pub fn total_size(items: &[Item]) -> u64 {
     items.iter().map(|i| i.size).sum()
 }
@@ -589,6 +637,26 @@ fn send_one(
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn queued_requests_are_taken_once_in_order() {
+        let dir = std::env::temp_dir().join(format!("db-outbox-{}", std::process::id()));
+        let a = Queued {
+            fingerprint: "AA".into(),
+            paths: vec!["C:\\x.txt".into()],
+        };
+        let b = Queued {
+            fingerprint: "BB".into(),
+            paths: vec![],
+        };
+        queue(&dir, &a).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        queue(&dir, &b).unwrap();
+        fs::write(dir.join("junk.json"), "not json").unwrap();
+        assert_eq!(take_queued(&dir), vec![a, b]);
+        assert!(take_queued(&dir).is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn names_are_cleaned() {

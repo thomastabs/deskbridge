@@ -84,9 +84,33 @@ pub fn normalize(fp: &str) -> String {
         .join(":")
 }
 
+/// A six-digit code both machines show for the same pair, to confirm they
+/// are talking to each other before adding (like Bluetooth pairing). It
+/// comes from both fingerprints, so a stranger in the middle gets a
+/// different code.
+pub fn pairing_code(a: &str, b: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let (a, b) = (normalize(a), normalize(b));
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let digest = Sha256::digest(format!("deskbridge-pair:{lo}|{hi}").as_bytes());
+    let n = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % 1_000_000;
+    format!("{:03} {:03}", n / 1000, n % 1000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pairing_code_is_the_same_on_both_sides() {
+        let (a, b) = ("AA:BB:CC", "11:22:33");
+        let code = pairing_code(a, b);
+        assert_eq!(code, pairing_code(b, a));
+        // Formatting of the fingerprints does not matter.
+        assert_eq!(code, pairing_code("aabbcc", "112233"));
+        assert_eq!(code.len(), 7);
+        assert_ne!(code, pairing_code(a, "11:22:34"));
+    }
 
     #[test]
     fn fingerprint_format() {

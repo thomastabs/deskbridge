@@ -116,6 +116,13 @@ impl App {
         }
     }
 
+    /// The pairing code for this PC and another machine.
+    fn pair_code(&self, other: &str) -> Option<String> {
+        let me = self.identity.as_ref().ok()?;
+        (!identity::normalize(other).is_empty())
+            .then(|| identity::pairing_code(&me.fingerprint, other))
+    }
+
     pub(super) fn machines_ui(&mut self, ui: &mut egui::Ui) {
         // Keep "online" accurate while the tab is open.
         ui.ctx()
@@ -124,6 +131,13 @@ impl App {
         self.this_pc_ui(ui);
         ui.separator();
         self.saved_machines_ui(ui);
+        if !self.history.is_empty() {
+            ui.collapsing(tr("Recent switches"), |ui| {
+                for h in self.history.iter().rev().take(10) {
+                    ui.weak(format!("{}  {}", h.when, h.to));
+                }
+            });
+        }
         if self.cfg.role == Role::Host {
             ui.separator();
             self.layout_ui(ui);
@@ -258,7 +272,9 @@ impl App {
                             details.push(how.join(", "));
                         }
                     }
-                    details.push(trf("fingerprint {0}", &[&short(&m.fingerprint)]));
+                    if let Some(code) = self.pair_code(&m.fingerprint) {
+                        details.push(trf("code {0}", &[&code]));
+                    }
                     ui.weak(details.join("  ·  "));
 
                     ui.horizontal_wrapped(|ui| {
@@ -424,19 +440,20 @@ impl App {
                     Role::Client => tr("can be driven"),
                 };
                 ui.weak(format!(
-                    "{}  ·  {role}  ·  DeskBridge {}  ·  {}",
-                    s.ip,
-                    s.beacon.version,
-                    trf("fingerprint {0}", &[&short(&s.beacon.fingerprint)])
+                    "{}  ·  {role}  ·  DeskBridge {}",
+                    s.ip, s.beacon.version
                 ));
+                if let Some(code) = self.pair_code(&s.beacon.fingerprint) {
+                    ui.label(trf("code {0}", &[&code]));
+                }
                 if ui.button(tr("Add")).clicked() {
                     add = Some(s.clone());
                 }
             });
         }
         ui.weak(tr(
-            "Before adding, check that the fingerprint matches the one shown on that PC's \
-             Machines tab. Add each PC on the other one too.",
+            "Before adding, check that the other PC shows the same code next to this PC's \
+             name. Add each PC on the other one too.",
         ));
         if let Some(s) = add {
             self.cfg.machines.push(Machine {

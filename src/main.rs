@@ -7,6 +7,7 @@
 mod app;
 mod config;
 mod core;
+mod desktop;
 mod discovery;
 mod elevate;
 mod files;
@@ -17,6 +18,7 @@ mod install;
 mod link;
 mod logfile;
 mod monitor;
+mod osd;
 mod protocol;
 mod tls;
 mod tray;
@@ -33,13 +35,26 @@ fn main() -> eframe::Result<()> {
         let _ = install::uninstall();
         return Ok(());
     }
-    let background = std::env::args().any(|a| a == "--background");
+    // Explorer's "Send to": `--send <fingerprint> <files...>`. Queue it for the
+    // running copy (or for this one, if none is running).
+    let args: Vec<String> = std::env::args().collect();
+    let sending = args.iter().position(|a| a == "--send");
+    if let Some(i) = sending {
+        if let Some(fp) = args.get(i + 1) {
+            let q = files::Queued {
+                fingerprint: fp.clone(),
+                paths: args[i + 2..].iter().map(Into::into).collect(),
+            };
+            let _ = files::queue(&files::outbox(), &q);
+        }
+    }
+    let background = sending.is_some() || args.iter().any(|a| a == "--background");
     // After an update or a restart as administrator, the previous copy is
     // still exiting: wait for it.
     let after_update = std::env::args().any(|a| a == "--after-update" || a == "--restarted");
     // One copy per user: a second launch just brings the running one forward.
     // After an update, wait for the previous version to exit first.
-    if !tray::single_instance(after_update) {
+    if !tray::single_instance(after_update && sending.is_none()) {
         return Ok(());
     }
     logfile::init();

@@ -57,6 +57,24 @@
       window (0.6: the clipboard carries text only)
 - [x] End-to-end tests: a PC and two laptops over loopback TLS
 
+## Milestone 7: quality of life (0.7)
+
+- [x] Machine name on screen when the keyboard arrives
+- [x] Corner notice when files arrive (click to open)
+- [x] Tray: go to / lock each machine, Back, scenes, screenshot
+- [x] Explorer right-click "Send to" each machine
+- [x] Send a screenshot of all screens
+- [x] Back hotkey and recent switches
+- [x] Wake-on-LAN from a machine's shortcut when it is off
+- [x] Monitor input tester
+- [x] Brightness and contrast, with Day and Night presets
+- [x] Monitor scenes ("Both screens", "AOC only")
+- [x] Check and retry monitors that missed a switch
+- [x] Six-digit pairing codes
+- [x] Settings export and import
+- [x] Copy diagnostics for bug reports
+- [x] Screen edges paused while a full-screen app is in front
+
 ## Open questions
 
 - Do both monitors accept DDC commands while showing the other input? If yes,
