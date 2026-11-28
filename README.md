@@ -3,55 +3,60 @@
 A software KVM switch and monitor input manager for a desk shared by a PC and a
 laptop, written in Rust with an [egui](https://github.com/emilk/egui) GUI.
 
-The goal: sit down, press one hotkey (or move the mouse off the screen edge),
-and have the keyboard, the mouse **and** the monitors all follow you to the
-other computer, with no cables to swap.
+Press one hotkey (or push the mouse off a screen edge) and the keyboard, the
+mouse **and** the monitors all follow you to the other computer, with no cables
+to swap.
 
 ## Status
 
-Early stage. Milestone 1 is the only part that exists.
+Milestones 1 and 2 are written. Unit tests and a TLS loopback test pass in CI,
+but nothing has been tried on real hardware yet.
 
 | Feature | State |
 |---|---|
-| List DDC/CI monitors, read current input | Implemented (untested on real hardware) |
-| Switch a monitor's input from the GUI (VCP `0x60`) | Implemented (untested on real hardware) |
-| Per-monitor input profiles saved to JSON | Implemented |
-| Read a monitor's capabilities string | Implemented |
-| Keyboard and mouse forwarding between machines | Not started (traits and protocol sketched) |
-| Screen-edge switching, hotkey, clipboard sync | Not started |
-| Encrypted link (mutual TLS) | Not started |
+| List DDC/CI monitors, read and switch their input (VCP `0x60`) | Implemented, untested on real monitors |
+| Per-monitor input profiles, capabilities string viewer | Implemented |
+| Encrypted link: TLS 1.3, mutual auth, pinned fingerprints | Implemented, tested over loopback |
+| Keyboard and mouse forwarding (low-level hooks + `SendInput`) | Implemented, untested between two machines |
+| Toggle hotkey (Scroll Lock) with a fail-safe | Implemented |
+| Screen-edge switching (optional) | Implemented, off by default |
+| Monitors switch automatically with keyboard and mouse | Implemented |
+| Clipboard text sync on switch | Implemented |
+| Tray icon, auto-start, layout editor | Not started |
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan.
+See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
 
 ## Quick start (Windows)
 
-1. Install Rust from <https://rustup.rs> (MSVC toolchain) and the
-   "Desktop development with C++" workload from Visual Studio Build Tools.
+1. Download `deskbridge.exe` from the latest successful
+   [CI run](https://github.com/thomastabs/deskbridge/actions) (artifact
+   `deskbridge-windows`), or build it with `cargo build --release`.
 2. In each monitor's on-screen menu, **enable DDC/CI**.
-3. Build and run:
-
-```
-cargo run --release
-```
-
-4. Press **Refresh**. For each monitor, use **Read capabilities** to see which
-   input values it accepts, then set the "This machine" and "Other machine"
-   values and press **Save config**.
+3. Run it on both machines. On each, open **Monitors**, press **Refresh**, set
+   the "This machine" and "Other machine" input values, and press **Save config**.
+4. Open **Link** on both machines and pair them: copy each machine's fingerprint
+   into the other's "Other machine's fingerprint" field.
+5. On the laptop pick **Client** and press **Start**. On the PC pick **Host**,
+   enter the laptop's IP address and press **Start**.
+6. Press **Scroll Lock** on the PC to switch to the laptop, and again to come back.
 
 Full walkthrough and troubleshooting: [docs/USAGE.md](docs/USAGE.md).
 
 ## Documentation
 
-- [Usage guide](docs/USAGE.md): setup, finding input codes, troubleshooting
+- [Usage guide](docs/USAGE.md): setup, pairing, input codes, troubleshooting
 - [Architecture](docs/ARCHITECTURE.md): components, threads, protocol, security model
 - [Roadmap](docs/ROADMAP.md): milestones and open questions
 - [Contributing](CONTRIBUTING.md)
 
 ## Security
 
-The planned keyboard link carries every keystroke, passwords included. It will
-not ship without mutual TLS and pinned certificates. Installing software that
-captures and injects input on a managed work laptop usually needs IT approval.
+The link carries every keystroke, passwords included. It only runs over TLS 1.3
+with mutual authentication, and each side accepts exactly one peer: the
+certificate fingerprint you paired. There is no plaintext mode.
+
+Installing software that captures and injects input on a managed work laptop
+usually needs IT approval. Endpoint security tools may flag it.
 
 ## License
 
