@@ -41,6 +41,11 @@
 - [ ] Optional elevated mode or service for UAC prompts and the lock screen
 - [ ] Signed release builds or an installer
 
+## Milestone 5: documentation and installation
+
+- [x] Installs as a Windows app (Start menu, Search, Settings > Apps, icon)
+- [x] In-app Help tab, rendered from `docs/HELP.md`, with search
+
 ## Open questions
 
 - Do both monitors accept DDC commands while showing the other input? If yes,
