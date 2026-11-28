@@ -9,12 +9,14 @@ to swap.
 
 ## Status
 
-Milestones 1 and 2 are written. Unit tests and a TLS loopback test pass in CI,
-but nothing has been tried on real hardware yet.
+Milestones 1 and 2 are written. Unit tests and a TLS loopback test pass in CI.
+DDC/CI input switching has been confirmed on an AOC 24G4ZR and a Lenovo
+ThinkVision E24-29; the keyboard and mouse link has not yet been tried between
+two machines.
 
 | Feature | State |
 |---|---|
-| List DDC/CI monitors, read and switch their input (VCP `0x60`) | Implemented, untested on real monitors |
+| List DDC/CI monitors, read and switch their input (VCP `0x60`) | Implemented, confirmed on real monitors |
 | Per-monitor input profiles, capabilities string viewer | Implemented |
 | Encrypted link: TLS 1.3, mutual auth, pinned fingerprints | Implemented, tested over loopback |
 | Keyboard and mouse forwarding (low-level hooks + `SendInput`) | Implemented, untested between two machines |
@@ -22,7 +24,8 @@ but nothing has been tried on real hardware yet.
 | Screen-edge switching (optional) | Implemented, off by default |
 | Monitors switch automatically with keyboard and mouse | Implemented |
 | Clipboard text sync on switch | Implemented |
-| Tray icon, auto-start, layout editor | Not started |
+| Tray icon with status colour, close-to-tray, start with Windows | Implemented |
+| Layout editor, configurable hotkey | Not started |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
 
