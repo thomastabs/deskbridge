@@ -1,6 +1,6 @@
 [package]
 name = "deskbridge"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2021"
 description = "Software KVM switch and monitor input manager for a PC + laptop desk"
 license = "MIT"

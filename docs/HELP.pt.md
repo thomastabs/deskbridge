@@ -99,9 +99,6 @@ administrador só são repostas se o DeskBridge também correr como administrado
 - **Arranque**: iniciar a ligação ao abrir; iniciar com o Windows.
 - **Modo de administrador**: ver abaixo.
 - **Idioma**: inglês ou português, ou igual ao Windows.
-- **Separadores**: arraste os separadores no topo da janela para os reordenar,
-  ou use Subir / Descer aqui. **Repor a ordem dos separadores** volta ao
-  original. O DeskBridge abre no primeiro separador.
 - **Reportar problemas**: **Abrir pasta do registo** mostra o `deskbridge.log`.
 
 ## Janelas de administrador, UAC e ecrã de bloqueio
