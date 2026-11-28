@@ -123,7 +123,7 @@ mod imp {
             ReleaseDC(null_mut(), screen);
             anyhow::ensure!(ok && lines == h, "the screen could not be captured");
             // BGRA -> RGBA, opaque.
-            for p in px.chunks_exact_mut(4) {
+            for p in px.as_chunks_mut::<4>().0 {
                 p.swap(0, 2);
                 p[3] = 255;
             }

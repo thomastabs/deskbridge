@@ -39,6 +39,24 @@ outra máquina. Este guia também está na aplicação (separador Ajuda).
 - Se uma ligação cair, o teclado e o rato voltam a este PC, as teclas premidas
   na outra máquina são libertadas e os monitores voltam.
 
+## Extras úteis
+
+- **Nome no ecrã**: quando o teclado chega a uma máquina, o nome dela aparece
+  no meio do ecrã durante um segundo (Definições, Ao mudar).
+- **Voltar**: nas Definições pode definir um atalho (por exemplo
+  Ctrl+Alt+Retrocesso) que volta à máquina usada antes. O menu do ícone também
+  o tem.
+- **Menu do ícone**: **Teclado e rato para** e **Bloquear o ecrã de** mostram
+  todas as máquinas; **Monitores que acompanham** muda de cenário; **Enviar uma
+  captura de ecrã** envia uma imagem de todos os ecrãs.
+- **Acordar com o atalho**: o atalho de uma máquina envia Wake-on-LAN quando
+  ela está desligada, se o MAC estiver preenchido.
+- **Jogos**: enquanto uma aplicação em ecrã inteiro está à frente, as margens
+  do ecrã não fazem nada, para o rato não fugir para outra máquina a meio do
+  jogo. Os atalhos continuam a funcionar.
+- **Mudanças recentes** (separador Máquinas) mostra para onde foi o teclado e
+  quando.
+
 ## Separador Monitores
 
 - Cada monitor detetado tem um cartão. **A mostrar** é a entrada atual.
@@ -49,6 +67,17 @@ outra máquina. Este guia também está na aplicação (separador Ajuda).
 - **Nome** e **Subir / Descer**: dê nomes aos monitores e defina a ordem.
 - **Mostrar este PC em todos** / **Mostrar <máquina> em todos**: muda só os
   monitores, não o teclado.
+- **Monitores que acompanham**: guarde cenários como "Os dois ecrãs" ou "Só o
+  AOC" (marque os monitores, escreva um nome, **Guardar como cenário**) e
+  escolha um aqui ou no menu do ícone.
+- **Brilho** e **Contraste**, quando o monitor os indica. **Guardar como Dia**
+  / **Guardar como Noite** guardam os valores atuais; os botões **Dia** e
+  **Noite** no topo aplicam-nos a todos os monitores.
+- **Testar entradas** experimenta cada entrada durante alguns segundos, diz
+  quais mostram imagem e volta. Se uma mostrar outro computador, este PC pode
+  perder o monitor até ser mudado de volta a partir de lá.
+- Depois de mudar, o DeskBridge verifica cada monitor e repete nos que não
+  mudaram (Definições, **Verificar os monitores depois de mudar**).
 - **Monitores guardados que não estão detetados agora**: um monitor a mostrar
   outro computador desaparece do Windows. **Esquecer** remove os que já não usa.
 - O PC com o teclado guarda esta tabela e diz à máquina que está no ecrã que
@@ -68,7 +97,11 @@ administrador só são repostas se o DeskBridge também correr como administrado
 - Separador **Ficheiros**: **Enviar ficheiros...** ou **Enviar uma pasta...**,
   ou largue ficheiros na janela do DeskBridge. Escolha a máquina em **Enviar
   para**.
-- O separador **Ficheiros** mostra **(1)**, **(2)**... quando chegam ficheiros.
+- O separador **Ficheiros** mostra **(1)**, **(2)**... quando chegam ficheiros,
+  e aparece um aviso no canto: clique nele para abrir o ficheiro.
+- **Enviar uma captura de ecrã** captura todos os ecrãs desta máquina e envia.
+- **Explorador**: clique direito em ficheiros, **Enviar para**, **DeskBridge -
+  <máquina>** (Definições, Ficheiros, liga ou desliga estas entradas).
 - Os ficheiros recebidos ficam em **Transferências\DeskBridge** (a pasta
   Downloads). **Abrir ficheiros recebidos** abre essa pasta. Ficheiros com o
   mesmo nome recebem "(2)", "(3)"...
@@ -78,6 +111,9 @@ administrador só são repostas se o DeskBridge também correr como administrado
 ## Separador Máquinas
 
 - **Este PC**: nome, função, endereço, versão e impressão digital.
+- **Código de emparelhamento**: junto a cada máquina, um código de seis
+  dígitos. Os dois PCs mostram o mesmo código um para o outro; confirme antes
+  de adicionar.
 - **As suas máquinas**: ponto verde = ligada, azul = na rede (DeskBridge
   aberto), cinzento = desligada. Aparece um aviso se a versão for diferente.
 - **Editar**: endereço, porta, MAC, impressão digital, **Ligar sempre que a
@@ -98,7 +134,12 @@ administrador só são repostas se o DeskBridge também correr como administrado
 - **Arranque**: iniciar a ligação ao abrir; iniciar com o Windows.
 - **Modo de administrador**: ver abaixo.
 - **Idioma**: inglês ou português, ou igual ao Windows.
-- **Reportar problemas**: **Abrir pasta do registo** mostra o `deskbridge.log`.
+- **Reportar problemas**: **Abrir pasta do registo** mostra o `deskbridge.log`;
+  **Copiar diagnóstico** copia versões, definições (sem impressões digitais nem
+  endereços) e as últimas 200 linhas do registo.
+- **Cópia de segurança**: **Exportar definições...** e **Importar
+  definições...** levam máquinas, monitores e opções para um PC novo. A
+  identidade do PC não é incluída.
 
 ## Janelas de administrador, UAC e ecrã de bloqueio
 
@@ -154,8 +195,8 @@ administrador só são repostas se o DeskBridge também correr como administrado
 - **Computadores de trabalho**: fale com a equipa de IT antes de instalar.
   Ferramentas que capturam e injetam teclado e rato podem ser assinaladas pelo
   software de segurança.
-- **Reportar um problema**: separador Registo, **Abrir pasta do registo**,
-  anexe o `deskbridge.log`.
+- **Reportar um problema**: Definições, **Copiar diagnóstico**, e cole no
+  pedido (ou anexe o `deskbridge.log`).
 
 ## Segurança
 

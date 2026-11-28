@@ -39,6 +39,21 @@ also in the app (Help tab).
 - If a connection drops, keyboard and mouse come back to this PC, keys held on
   the other machine are released, and the monitors are sent back.
 
+## Handy extras
+
+- **Name on screen**: when the keyboard arrives on a machine, its name shows
+  in the middle of the screen for a second (Settings, When switching).
+- **Back**: Settings can give a hotkey (for example Ctrl+Alt+Backspace) that
+  returns to the machine you used before. The tray menu has it too.
+- **Tray menu**: **Keyboard and mouse to** and **Lock the screen of** list
+  every machine; **Monitors that follow** switches scenes; **Send a
+  screenshot** sends a picture of all screens.
+- **Wake on shortcut**: a machine's own shortcut sends Wake-on-LAN when it is
+  off, if its MAC is filled in.
+- **Games**: while a full-screen app is in front, screen edges do nothing, so
+  the mouse is not pulled to another machine mid-game. Hotkeys still work.
+- **Recent switches** (Machines tab) lists where the keyboard went and when.
+
 ## Monitors tab
 
 - Each detected monitor has a card. **Showing** is the input it displays now.
@@ -49,6 +64,17 @@ also in the app (Help tab).
 - **Name** and **Move up / Move down**: label monitors and set their order.
 - **Show this PC on all** / **Show <machine> on all**: switch only the monitors,
   not the keyboard.
+- **Monitors that follow**: save scenes such as "Both screens" or "AOC only"
+  (tick the monitors, type a name, **Save as scene**) and pick one here or in
+  the tray menu.
+- **Brightness** and **Contrast** sliders, when the monitor reports them.
+  **Save as Day** / **Save as Night** store the current values; the **Day** and
+  **Night** buttons at the top apply them to every monitor.
+- **Test inputs** tries each input for a few seconds and reports which show a
+  picture, then comes back. If one shows another computer, this PC can lose
+  the monitor until it is switched back from there.
+- After a switch DeskBridge checks every monitor and tries again on any that
+  did not change (Settings, **Check the monitors after switching**).
 - **Saved monitors not detected right now**: a monitor showing another computer
   disappears from Windows. **Forget** removes ones you no longer use.
 - The PC with the keyboard keeps this table and tells whichever machine is on
@@ -67,7 +93,11 @@ are only restored when DeskBridge runs as administrator too.
 
 - **Files** tab: **Send files...** or **Send a folder...**, or drop files on the
   DeskBridge window. Pick the machine under **Send to**.
-- The **Files** tab shows **(1)**, **(2)**... when files arrive.
+- The **Files** tab shows **(1)**, **(2)**... when files arrive, and a notice
+  pops up in the corner: click it to open the file.
+- **Send a screenshot** captures every screen of this machine and sends it.
+- **Explorer**: right-click files, **Send to**, **DeskBridge - <machine>**
+  (Settings, Files, turns these entries on or off).
 - Received files are saved in **Downloads\DeskBridge**. **Open received files**
   opens that folder. Files with the same name get "(2)", "(3)"...
 - Transfers show progress and can be cancelled. They travel over the same
@@ -76,6 +106,8 @@ are only restored when DeskBridge runs as administrator too.
 ## Machines tab
 
 - **This PC**: name, role, address, version and fingerprint.
+- **Pairing code**: next to each machine, a six-digit code. Both PCs show the
+  same code for each other; check it matches before adding.
 - **Your machines**: green dot = connected, blue = online (DeskBridge running),
   grey = offline. A warning appears if its DeskBridge version differs.
 - **Edit**: address, port, MAC, fingerprint, **Connect whenever the link runs**,
@@ -93,7 +125,11 @@ are only restored when DeskBridge runs as administrator too.
 - **Startup**: start the link when DeskBridge opens; start with Windows.
 - **Administrator mode**: see below.
 - **Language**: English or Portuguese, or the same as Windows.
-- **Bug reports**: **Open log folder** shows `deskbridge.log`.
+- **Bug reports**: **Open log folder** shows `deskbridge.log`; **Copy
+  diagnostics** copies versions, settings (without fingerprints or
+  addresses) and the last 200 log lines.
+- **Backup**: **Export settings...** and **Import settings...** move machines,
+  monitors and options to a new PC. The PC's identity is not included.
 
 ## Administrator windows, UAC and the lock screen
 
@@ -145,7 +181,8 @@ are only restored when DeskBridge runs as administrator too.
   then "Run anyway", if you trust the build.
 - **Work computers**: ask IT before installing. Tools that capture and inject
   input can be flagged by security software.
-- **Reporting a bug**: Log tab, **Open log folder**, attach `deskbridge.log`.
+- **Reporting a bug**: Settings, **Copy diagnostics**, and paste it in the
+  issue (or attach `deskbridge.log`).
 
 ## Security
 
