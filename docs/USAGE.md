@@ -33,6 +33,17 @@ Settings and the machine's identity live in `%APPDATA%\DeskBridge`.
 5. Try **→ other machine** and **→ this machine** to confirm, then press
    **Save config**.
 
+### Choosing, naming and ordering monitors
+
+- **Switch with keyboard & mouse**: tick only the monitors the other machine is
+  plugged into. With the laptop on the AOC alone, untick the Lenovo and it stays
+  on the PC.
+- **Name**: an optional label shown instead of the model.
+- **Move up / Move down**: the order of the list, which is also the order the
+  monitors switch in.
+- **Switch ticked monitors to other machine / this machine** tries the whole
+  set at once, exactly as a keyboard-and-mouse switch would.
+
 Each machine stores values from its own point of view, so the laptop's "this
 machine" value is the PC's "other machine" value.
 
@@ -77,6 +88,20 @@ The status dot turns green on both when they are connected.
 - If the link drops, input returns to the PC, every held key on the laptop is
   released, and the monitors are switched back to the PC.
 
+## Updates
+
+The **Updates** tab shows the installed version and checks GitHub Releases at
+start and every 6 hours (you can turn this off).
+
+- When a new version is out, the tab says so (and the tray menu gets an
+  **Install update** item). Press **Install and restart**.
+- With **Install updates automatically** on, DeskBridge installs new versions
+  by itself, but never while the keyboard and mouse are on the other machine.
+- The download is checked against the release's SHA-256 checksum before it
+  replaces the exe. The previous exe is kept as `deskbridge.old.exe` until the
+  next start.
+- Install both machines' updates: a version mismatch stops the link.
+
 ## Tray and background mode
 
 - DeskBridge puts an icon in the notification area. Its colour shows the state:
@@ -108,9 +133,12 @@ The status dot turns green on both when they are connected.
   "sync_clipboard": true,
   "auto_start_link": true,
   "profiles": {
-    "24G4ZR": { "local": 15, "remote": 17 },
-    "E24-29": { "local": 17, "remote": 15 }
-  }
+    "24G4ZR": { "local": 15, "remote": 17, "enabled": true, "label": "Main" },
+    "E24-29": { "local": 17, "remote": 15, "enabled": false, "label": "" }
+  },
+  "monitor_order": ["24G4ZR", "E24-29"],
+  "check_updates": true,
+  "auto_install_updates": false
 }
 ```
 

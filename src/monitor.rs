@@ -4,7 +4,6 @@
 //! not guaranteed to be `Send`, so a dedicated worker thread owns them. The GUI
 //! talks to it through two channels (`Cmd` in, `Event` out).
 
-use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
@@ -35,11 +34,11 @@ pub enum Cmd {
     ReadCapabilities {
         id: String,
     },
-    /// Switch every monitor that has a profile to the given side. With
-    /// `quiet`, failures are not reported (used for best-effort fallbacks).
+    /// Switch the monitors in `plan`, in that order, to the given side.
+    /// With `quiet`, failures are not reported (used for fallbacks).
     SwitchAll {
         to_remote: bool,
-        profiles: HashMap<String, InputProfile>,
+        plan: Vec<(String, InputProfile)>,
         quiet: bool,
     },
 }
@@ -204,7 +203,7 @@ fn worker(cmd_rx: Receiver<Cmd>, ev_tx: Sender<Event>, ctx: egui::Context) {
             },
             Cmd::SwitchAll {
                 to_remote,
-                profiles,
+                plan,
                 quiet,
             } => {
                 if displays.is_empty() {
@@ -215,25 +214,30 @@ fn worker(cmd_rx: Receiver<Cmd>, ev_tx: Sender<Event>, ctx: egui::Context) {
                 } else {
                     "this machine"
                 };
-                for k in displays.iter_mut() {
-                    let Some(p) = profiles.get(&k.key) else {
+                if plan.is_empty() && !quiet {
+                    send(Event::Info(
+                        "no monitors are set to switch (Monitors tab)".into(),
+                    ));
+                }
+                for (id, p) in &plan {
+                    let Some(k) = displays.iter_mut().find(|k| &k.key == id) else {
                         if !quiet {
-                            send(Event::Info(format!(
-                                "{}: no input profile saved, skipped",
-                                k.name
-                            )));
+                            send(Event::Info(format!("{id}: not connected, skipped")));
                         }
                         continue;
+                    };
+                    let name = if p.label.trim().is_empty() {
+                        k.name.clone()
+                    } else {
+                        p.label.clone()
                     };
                     let value = if to_remote { p.remote } else { p.local };
                     match k.display.handle.set_vcp_feature(INPUT_SOURCE, value) {
                         Ok(()) => send(Event::Info(format!(
-                            "{}: switched to {side} (0x{value:02X})",
-                            k.name
+                            "{name}: switched to {side} (0x{value:02X})"
                         ))),
                         Err(e) if !quiet => send(Event::Error(format!(
-                            "{}: switch to {side} failed: {e}",
-                            k.name
+                            "{name}: switch to {side} failed: {e}"
                         ))),
                         Err(_) => {}
                     }

@@ -1,0 +1,51 @@
+name: Release
+
+# Push a tag like v0.2.0 (matching the version in Cargo.toml) to publish a
+# release. The app's updater looks for deskbridge.exe and deskbridge.exe.sha256.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check the tag matches Cargo.toml
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Cargo.toml says $version but the tag is $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+      - name: Test
+        run: cargo test
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Checksum
+        shell: bash
+        working-directory: target/release
+        run: sha256sum deskbridge.exe > deskbridge.exe.sha256
+
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          target/release/deskbridge.exe
+          target/release/deskbridge.exe.sha256
+          --title "DeskBridge $GITHUB_REF_NAME"
+          --generate-notes

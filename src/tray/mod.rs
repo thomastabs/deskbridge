@@ -55,11 +55,14 @@ impl TrayState {
 pub enum TrayAction {
     Show,
     Toggle,
+    InstallUpdate,
     Quit,
 }
 
 pub enum TrayMsg {
     State(TrayState),
+    /// The version of an available update, or `None`.
+    Update(Option<String>),
 }
 
 /// Cheap, cloneable handle for updating the icon from any thread.
@@ -71,6 +74,10 @@ pub struct TrayHandle {
 impl TrayHandle {
     pub fn set_state(&self, state: TrayState) {
         let _ = self.tx.send(TrayMsg::State(state));
+    }
+
+    pub fn set_update(&self, version: Option<String>) {
+        let _ = self.tx.send(TrayMsg::Update(version));
     }
 }
 
