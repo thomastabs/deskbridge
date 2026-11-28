@@ -29,7 +29,7 @@ use crate::monitor::{self, Cmd, Event, MonitorInfo};
 use crate::tray::{self, TrayAction, TrayState};
 use crate::updater::{self, UpdateCmd, UpdateGuards, UpdateState};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tab {
     Machines,
     Monitors,
@@ -38,6 +38,76 @@ enum Tab {
     Updates,
     Log,
     Help,
+}
+
+impl Tab {
+    /// Default order.
+    const ALL: [Tab; 7] = [
+        Tab::Machines,
+        Tab::Monitors,
+        Tab::Files,
+        Tab::Settings,
+        Tab::Updates,
+        Tab::Log,
+        Tab::Help,
+    ];
+
+    /// Stable name saved in the config.
+    fn key(self) -> &'static str {
+        match self {
+            Tab::Machines => "machines",
+            Tab::Monitors => "monitors",
+            Tab::Files => "files",
+            Tab::Settings => "settings",
+            Tab::Updates => "updates",
+            Tab::Log => "log",
+            Tab::Help => "help",
+        }
+    }
+
+    fn from_key(k: &str) -> Option<Tab> {
+        Tab::ALL.into_iter().find(|t| t.key() == k)
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Tab::Machines => tr("Machines"),
+            Tab::Monitors => tr("Monitors"),
+            Tab::Files => tr("Files"),
+            Tab::Settings => tr("Settings"),
+            Tab::Updates => tr("Updates"),
+            Tab::Log => tr("Log"),
+            Tab::Help => tr("Help"),
+        }
+    }
+}
+
+/// The tabs in the saved order; unknown keys are skipped and tabs missing
+/// from the saved order (new in an update) go at the end.
+fn tab_order(saved: &[String]) -> Vec<Tab> {
+    let mut out: Vec<Tab> = Vec::new();
+    for t in saved.iter().filter_map(|k| Tab::from_key(k)) {
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    for t in Tab::ALL {
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Moves the tab at `from` so it ends up at `to` (an index in the list
+/// before the move; `to == len` means last).
+fn move_tab(order: &mut Vec<Tab>, from: usize, to: usize) {
+    if from >= order.len() || to > order.len() || from == to || from + 1 == to {
+        return;
+    }
+    let t = order.remove(from);
+    let to = if to > from { to - 1 } else { to };
+    order.insert(to, t);
 }
 
 pub struct App {
@@ -208,8 +278,9 @@ impl App {
         };
 
         let (disc_tx, disc_rx) = mpsc::channel();
+        let first_tab = tab_order(&cfg.tab_order)[0];
         let mut app = Self {
-            tab: Tab::Machines,
+            tab: first_tab,
             cfg,
             monitors: Vec::new(),
             caps: HashMap::new(),
@@ -772,6 +843,58 @@ impl App {
         ui.colored_label(color, text);
     }
 
+    /// The tabs, in the user's order. Drag a tab to move it.
+    fn tab_bar(&mut self, ui: &mut egui::Ui) {
+        let order = tab_order(&self.cfg.tab_order);
+        let mut drop: Option<(usize, usize)> = None;
+        for (i, t) in order.iter().enumerate() {
+            let mut title = t.title().to_string();
+            if *t == Tab::Updates && matches!(self.update_state, UpdateState::Available(_)) {
+                title.push_str(" (1)");
+            }
+            let id = egui::Id::new(("tab", t.key()));
+            let r = ui.dnd_drag_source(id, i, |ui| {
+                if ui.selectable_label(self.tab == *t, title).clicked() {
+                    self.tab = *t;
+                }
+            });
+            let rect = r.response.rect;
+            // While dragging over a tab: drop before it (left half) or after.
+            if let Some(from) = r.response.dnd_hover_payload::<usize>() {
+                let pos = ui.ctx().pointer_interact_pos().unwrap_or(rect.center());
+                let after = pos.x > rect.center().x;
+                let x = if after {
+                    rect.right() + 2.0
+                } else {
+                    rect.left() - 2.0
+                };
+                if *from != i {
+                    ui.painter().vline(
+                        x,
+                        rect.y_range(),
+                        egui::Stroke::new(2.0_f32, ui.visuals().selection.stroke.color),
+                    );
+                }
+                if let Some(from) = r.response.dnd_release_payload::<usize>() {
+                    drop = Some((*from, if after { i + 1 } else { i }));
+                }
+            }
+        }
+        if let Some((from, to)) = drop {
+            let mut order = order;
+            move_tab(&mut order, from, to);
+            self.set_tab_order(order);
+        }
+    }
+
+    fn set_tab_order(&mut self, order: Vec<Tab>) {
+        let keys: Vec<String> = order.iter().map(|t| t.key().to_string()).collect();
+        if keys != self.cfg.tab_order {
+            self.cfg.tab_order = keys;
+            self.save();
+        }
+    }
+
     /// Files dropped on the window are sent.
     fn handle_drops(&mut self, ctx: &egui::Context) {
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
@@ -803,18 +926,7 @@ impl eframe::App for App {
 
         egui::TopBottomPanel::top("tabs").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Machines, tr("Machines"));
-                ui.selectable_value(&mut self.tab, Tab::Monitors, tr("Monitors"));
-                ui.selectable_value(&mut self.tab, Tab::Files, tr("Files"));
-                ui.selectable_value(&mut self.tab, Tab::Settings, tr("Settings"));
-                let updates = if matches!(self.update_state, UpdateState::Available(_)) {
-                    format!("{} (1)", tr("Updates"))
-                } else {
-                    tr("Updates").to_string()
-                };
-                ui.selectable_value(&mut self.tab, Tab::Updates, updates);
-                ui.selectable_value(&mut self.tab, Tab::Log, tr("Log"));
-                ui.selectable_value(&mut self.tab, Tab::Help, tr("Help"));
+                self.tab_bar(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.status_badge(ui);
                 });
@@ -838,5 +950,37 @@ impl eframe::App for App {
             Tab::Log => self.log_ui(ui),
             Tab::Help => self.help_ui(ui),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_order_is_completed_and_cleaned() {
+        let saved = vec!["help".into(), "bogus".into(), "files".into(), "help".into()];
+        let order = tab_order(&saved);
+        assert_eq!(order.len(), Tab::ALL.len());
+        assert_eq!(&order[..3], &[Tab::Help, Tab::Files, Tab::Machines]);
+        assert_eq!(tab_order(&[]), Tab::ALL.to_vec());
+    }
+
+    #[test]
+    fn tabs_move_before_and_after() {
+        let mut o = Tab::ALL.to_vec();
+        move_tab(&mut o, 6, 0); // Help to the front
+        assert_eq!(o[0], Tab::Help);
+        assert_eq!(o[1], Tab::Machines);
+        move_tab(&mut o, 0, 7); // and to the end
+        assert_eq!(o, Tab::ALL.to_vec());
+        move_tab(&mut o, 1, 3); // Monitors after Files
+        assert_eq!(
+            &o[..4],
+            &[Tab::Machines, Tab::Files, Tab::Monitors, Tab::Settings]
+        );
+        let before = o.clone();
+        move_tab(&mut o, 2, 3); // onto itself: no change
+        assert_eq!(o, before);
     }
 }
