@@ -106,6 +106,8 @@ pub struct Config {
     pub machines: Vec<Machine>,
     /// Announce this machine on the local network and list the others.
     pub discovery: bool,
+    /// The user dismissed the "install DeskBridge" banner.
+    pub install_prompt_dismissed: bool,
 }
 
 impl Default for Config {
@@ -126,6 +128,7 @@ impl Default for Config {
             monitor_order: Vec::new(),
             machines: Vec::new(),
             discovery: true,
+            install_prompt_dismissed: false,
         }
     }
 }

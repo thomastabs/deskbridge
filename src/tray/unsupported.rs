@@ -27,3 +27,7 @@ pub fn set_autostart(_enabled: bool) -> anyhow::Result<()> {
 pub fn single_instance(_wait: bool) -> bool {
     true
 }
+
+pub fn set_autostart_for(_enabled: bool, _exe: &std::path::Path) -> anyhow::Result<()> {
+    anyhow::bail!("start with the system is only implemented on Windows")
+}

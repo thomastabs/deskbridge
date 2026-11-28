@@ -227,9 +227,13 @@ pub fn autostart_enabled() -> bool {
 
 /// Registers (or removes) this exe to start hidden in the tray at sign-in.
 pub fn set_autostart(enabled: bool) -> anyhow::Result<()> {
+    set_autostart_for(enabled, &std::env::current_exe()?)
+}
+
+/// Like `set_autostart`, for a specific exe (used after installing).
+pub fn set_autostart_for(enabled: bool, exe: &std::path::Path) -> anyhow::Result<()> {
     let (key, value) = (wide(RUN_KEY), wide(RUN_VALUE));
     let rc = if enabled {
-        let exe = std::env::current_exe()?;
         let command = wide(&format!("\"{}\" --background", exe.display()));
         unsafe {
             RegSetKeyValueW(

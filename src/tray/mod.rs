@@ -12,14 +12,16 @@ use std::sync::mpsc::{self, Receiver, Sender};
 mod windows;
 #[cfg(windows)]
 pub use self::windows::{
-    autostart_enabled, hide_window, set_autostart, show_window, single_instance, spawn,
+    autostart_enabled, hide_window, set_autostart, set_autostart_for, show_window, single_instance,
+    spawn,
 };
 
 #[cfg(not(windows))]
 mod unsupported;
 #[cfg(not(windows))]
 pub use self::unsupported::{
-    autostart_enabled, hide_window, set_autostart, show_window, single_instance, spawn,
+    autostart_enabled, hide_window, set_autostart, set_autostart_for, show_window, single_instance,
+    spawn,
 };
 
 /// What the icon shows.
@@ -91,21 +93,48 @@ pub fn channel() -> (TrayHandle, Receiver<TrayMsg>) {
     (TrayHandle { tx }, rx)
 }
 
-/// A round status icon, `size` x `size` RGBA, anti-aliased.
+/// The app icon (64x64 RGBA), shared with the window.
+const APP_ICON_64: &[u8] = include_bytes!("../../assets/icon64.rgba");
+
+/// The app icon scaled to `size` with a status dot in the bottom-right corner.
 pub fn icon_rgba(state: TrayState, size: u32) -> Vec<u8> {
+    let s = size as usize;
+    let mut px = vec![0u8; s * s * 4];
+    // Box-filter the 64px icon down to `size`.
+    for y in 0..s {
+        for x in 0..s {
+            let (x0, x1) = (x * 64 / s, ((x + 1) * 64 / s).max(x * 64 / s + 1));
+            let (y0, y1) = (y * 64 / s, ((y + 1) * 64 / s).max(y * 64 / s + 1));
+            let mut acc = [0u32; 4];
+            let mut n = 0;
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let i = (sy * 64 + sx) * 4;
+                    for c in 0..4 {
+                        acc[c] += APP_ICON_64[i + c] as u32;
+                    }
+                    n += 1;
+                }
+            }
+            let o = (y * s + x) * 4;
+            for c in 0..4 {
+                px[o + c] = (acc[c] / n) as u8;
+            }
+        }
+    }
+    // Status dot: white ring with the state colour inside.
     let [r, g, b] = state.rgb();
-    let c = (size as f32 - 1.0) / 2.0;
-    let outer = size as f32 / 2.0 - 0.5;
-    let ring = outer - size as f32 * 0.12;
-    let mut px = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
-        for x in 0..size {
-            let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt();
-            let alpha = (outer - d + 0.5).clamp(0.0, 1.0);
-            // A white ring around the coloured centre keeps it readable on
-            // both light and dark taskbars.
-            let (pr, pg, pb) = if d > ring { (255, 255, 255) } else { (r, g, b) };
-            px.extend_from_slice(&[pr, pg, pb, (alpha * 255.0) as u8]);
+    let radius = size as f32 * 0.24;
+    let (cx, cy) = (size as f32 - radius - 0.5, size as f32 - radius - 0.5);
+    for y in 0..s {
+        for x in 0..s {
+            let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt();
+            if d <= radius {
+                let o = (y * s + x) * 4;
+                let ring = d > radius - size as f32 * 0.07;
+                let c = if ring { [255, 255, 255] } else { [r, g, b] };
+                px[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+            }
         }
     }
     px
@@ -116,11 +145,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn icon_has_the_right_size_and_transparent_corners() {
+    fn icon_has_the_right_size_and_a_status_dot() {
+        assert_eq!(APP_ICON_64.len(), 64 * 64 * 4);
         let px = icon_rgba(TrayState::Connected, 32);
         assert_eq!(px.len(), 32 * 32 * 4);
         assert_eq!(px[3], 0, "top-left corner is transparent");
-        let centre = ((16 * 32 + 16) * 4) as usize;
-        assert_eq!(&px[centre..centre + 4], &[60, 190, 90, 255]);
+        // Centre of the dot, bottom-right.
+        let r: f32 = 32.0 * 0.24;
+        let c = (32.0 - r - 0.5).round() as usize;
+        let i = (c * 32 + c) * 4;
+        assert_eq!(&px[i..i + 4], &[60, 190, 90, 255]);
     }
 }

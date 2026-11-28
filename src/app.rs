@@ -16,6 +16,7 @@ use crate::core::{Core, CoreCmd, UiEvent};
 use crate::discovery::{self, Discovery, Seen};
 use crate::identity::{self, Identity};
 use crate::input::TOGGLE_HOTKEY_NAME;
+use crate::install;
 use crate::link::LinkStatus;
 use crate::monitor::{self, Cmd, Event, MonitorInfo};
 use crate::protocol::Edge;
@@ -61,6 +62,10 @@ pub struct App {
     discovered: HashMap<String, Seen>,
     local_ip: Option<IpAddr>,
     new_machine: Machine,
+    installed: bool,
+    install_desktop: bool,
+    desktop_shortcut: bool,
+    uninstall_armed: bool,
 }
 
 fn tray_state(status: &LinkStatus, remote: bool) -> TrayState {
@@ -191,6 +196,10 @@ impl App {
             discovered: HashMap::new(),
             local_ip: discovery::local_ip(),
             new_machine: Machine::default(),
+            installed: install::running_installed(),
+            install_desktop: false,
+            desktop_shortcut: install::has_desktop_shortcut(),
+            uninstall_armed: false,
         };
         app.sync_discovery();
         if let Err(e) = &app.identity {
@@ -682,6 +691,96 @@ impl App {
         ));
     }
 
+    fn do_install(&mut self) {
+        match install::install(self.install_desktop) {
+            Ok(exe) => {
+                self.push_log(format!(
+                    "Installed to {}; restarting from there",
+                    exe.display()
+                ));
+                // Hand over to the installed copy (it waits for this one to exit).
+                updater::restart(&exe, false);
+            }
+            Err(e) => self.push_log(format!("ERROR: install failed: {e:#}")),
+        }
+    }
+
+    fn installation_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Installation");
+        if !cfg!(windows) {
+            ui.weak("Installing is only available on Windows.");
+            return;
+        }
+        if self.installed {
+            let dir = install::install_dir()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
+            ui.label(format!("Installed in {dir}."));
+            ui.weak("It is in the Start menu and Windows Search, and in Settings > Apps.");
+            let mut desktop = self.desktop_shortcut;
+            if ui.checkbox(&mut desktop, "Desktop shortcut").changed() {
+                match install::set_desktop_shortcut(desktop) {
+                    Ok(()) => self.desktop_shortcut = desktop,
+                    Err(e) => self.push_log(format!("ERROR: {e:#}")),
+                }
+            }
+            if !self.uninstall_armed {
+                if ui.button("Uninstall DeskBridge...").clicked() {
+                    self.uninstall_armed = true;
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    ui.colored_label(
+                        egui::Color32::YELLOW,
+                        "Remove DeskBridge from this PC? Your settings and pairing are kept.",
+                    );
+                    if ui.button("Uninstall").clicked() {
+                        match install::uninstall() {
+                            Ok(()) => std::process::exit(0),
+                            Err(e) => self.push_log(format!("ERROR: uninstall failed: {e:#}")),
+                        }
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.uninstall_armed = false;
+                    }
+                });
+            }
+        } else {
+            let here = std::env::current_exe()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            ui.label(format!("Running from {here} (not installed)."));
+            ui.weak(
+                "Installing copies DeskBridge to your programs folder, adds it to the Start \
+                 menu and Windows Search, and to Settings > Apps. No administrator rights \
+                 are needed. Your settings are kept.",
+            );
+            ui.checkbox(&mut self.install_desktop, "Also add a desktop shortcut");
+            if ui.button("Install DeskBridge").clicked() {
+                self.do_install();
+            }
+        }
+    }
+
+    /// A one-time bar offering to install when running from Downloads etc.
+    fn install_banner(&mut self, ctx: &egui::Context) {
+        if !cfg!(windows) || self.installed || self.cfg.install_prompt_dismissed {
+            return;
+        }
+        egui::TopBottomPanel::top("install-banner").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Install DeskBridge to find it in Start and Windows Search.");
+                if ui.button("Install").clicked() {
+                    self.do_install();
+                }
+                if ui.button("Not now").clicked() {
+                    self.cfg.install_prompt_dismissed = true;
+                    self.save();
+                }
+            });
+        });
+    }
+
     fn updates_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading(format!("DeskBridge {}", updater::CURRENT_VERSION));
         ui.add_space(4.0);
@@ -769,6 +868,8 @@ impl App {
              the release's SHA-256 checksum before they replace the app.",
         );
         ui.hyperlink_to("All releases", updater::RELEASES_PAGE);
+        ui.separator();
+        self.installation_ui(ui);
     }
 
     fn log_ui(&mut self, ui: &mut egui::Ui) {
@@ -821,6 +922,8 @@ impl eframe::App for App {
                 });
             });
         });
+
+        self.install_banner(ctx);
 
         egui::CentralPanel::default().show(ctx, |ui| match self.tab {
             Tab::Monitors => self.monitors_ui(ui),
