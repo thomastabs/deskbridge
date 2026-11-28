@@ -28,3 +28,7 @@ pub fn refresh_registration() {}
 pub fn uninstall() -> anyhow::Result<()> {
     anyhow::bail!("uninstalling is only implemented on Windows")
 }
+
+pub fn sync_send_to(_machines: &[(String, String)]) -> anyhow::Result<()> {
+    Ok(())
+}

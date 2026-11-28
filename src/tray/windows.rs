@@ -7,7 +7,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{
+    CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ,
@@ -17,7 +19,79 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PM_REMOVE, SW_HIDE, SW_RESTORE, SW_SHOW,
 };
 
-use super::{icon_rgba, Labels, TrayAction, TrayMsg, TrayState};
+use super::{icon_rgba, Labels, TrayAction, TrayMenu, TrayMsg, TrayState};
+
+/// The submenus that change with the machines and scenes.
+struct Dynamic {
+    go_to: Submenu,
+    lock: Submenu,
+    scenes: Submenu,
+    /// Items currently in them, kept alive, with what each does.
+    items: Vec<(Box<dyn IsMenuItem>, MenuId, TrayAction)>,
+}
+
+impl Dynamic {
+    fn rebuild(&mut self, labels: &Labels, m: &TrayMenu) {
+        for (item, _, _) in self.items.drain(..) {
+            let _ = self.go_to.remove(item.as_ref());
+            let _ = self.lock.remove(item.as_ref());
+            let _ = self.scenes.remove(item.as_ref());
+        }
+        let mut add = |menu: &Submenu, item: Box<dyn IsMenuItem>, id: MenuId, a: TrayAction| {
+            let _ = menu.append(item.as_ref());
+            self.items.push((item, id, a));
+        };
+        let here = MenuItem::new(&labels.this_pc, m.host, None);
+        let id = here.id().clone();
+        add(&self.go_to, Box::new(here), id, TrayAction::GoTo(None));
+        for mach in &m.machines {
+            let go = MenuItem::new(&mach.name, m.host && mach.connected, None);
+            let id = go.id().clone();
+            add(
+                &self.go_to,
+                Box::new(go),
+                id,
+                TrayAction::GoTo(Some(mach.fingerprint.clone())),
+            );
+            let lock = MenuItem::new(&mach.name, mach.connected, None);
+            let id = lock.id().clone();
+            add(
+                &self.lock,
+                Box::new(lock),
+                id,
+                TrayAction::Lock(mach.fingerprint.clone()),
+            );
+        }
+        let own = CheckMenuItem::new(&labels.own_setting, true, m.active_scene.is_empty(), None);
+        let id = own.id().clone();
+        add(
+            &self.scenes,
+            Box::new(own),
+            id,
+            TrayAction::Scene(String::new()),
+        );
+        for name in &m.scenes {
+            let item = CheckMenuItem::new(name, true, *name == m.active_scene, None);
+            let id = item.id().clone();
+            add(
+                &self.scenes,
+                Box::new(item),
+                id,
+                TrayAction::Scene(name.clone()),
+            );
+        }
+        self.go_to.set_enabled(m.host);
+        self.lock.set_enabled(!m.machines.is_empty());
+        self.scenes.set_enabled(m.host);
+    }
+
+    fn action(&self, id: &MenuId) -> Option<TrayAction> {
+        self.items
+            .iter()
+            .find(|(_, i, _)| i == id)
+            .map(|(_, _, a)| a.clone())
+    }
+}
 
 fn icon(state: TrayState) -> Option<Icon> {
     Icon::from_rgba(icon_rgba(state, 32), 32, 32).ok()
@@ -43,12 +117,25 @@ pub fn spawn(
         .spawn(move || {
             let open = MenuItem::new(&labels.open, true, None);
             let toggle = MenuItem::new(&labels.toggle, true, None);
+            let back = MenuItem::new(&labels.back, true, None);
+            let screenshot = MenuItem::new(&labels.screenshot, true, None);
             let update = MenuItem::new(&labels.no_update, false, None);
             let quit = MenuItem::new(&labels.quit, true, None);
+            let mut dynamic = Dynamic {
+                go_to: Submenu::new(&labels.go_to, false),
+                lock: Submenu::new(&labels.lock, false),
+                scenes: Submenu::new(&labels.scenes, false),
+                items: Vec::new(),
+            };
             let menu = Menu::new();
             let built = menu
                 .append(&open)
                 .and_then(|_| menu.append(&toggle))
+                .and_then(|_| menu.append(&back))
+                .and_then(|_| menu.append(&dynamic.go_to))
+                .and_then(|_| menu.append(&dynamic.lock))
+                .and_then(|_| menu.append(&dynamic.scenes))
+                .and_then(|_| menu.append(&screenshot))
                 .and_then(|_| menu.append(&PredefinedMenuItem::separator()))
                 .and_then(|_| menu.append(&update))
                 .and_then(|_| menu.append(&PredefinedMenuItem::separator()))
@@ -90,10 +177,16 @@ pub fn spawn(
                         on_action(TrayAction::Show);
                     } else if ev.id == *toggle.id() {
                         on_action(TrayAction::Toggle);
+                    } else if ev.id == *back.id() {
+                        on_action(TrayAction::Back);
+                    } else if ev.id == *screenshot.id() {
+                        on_action(TrayAction::Screenshot);
                     } else if ev.id == *update.id() {
                         on_action(TrayAction::InstallUpdate);
                     } else if ev.id == *quit.id() {
                         on_action(TrayAction::Quit);
+                    } else if let Some(a) = dynamic.action(&ev.id) {
+                        on_action(a);
                     }
                 }
                 while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
@@ -131,6 +224,11 @@ pub fn spawn(
                         }
                         pending = v;
                         let _ = tray.set_tooltip(Some(tooltip(state, pending.as_deref())));
+                    }
+                    Ok(TrayMsg::Menu(m)) => {
+                        toggle.set_enabled(m.host);
+                        back.set_enabled(m.host);
+                        dynamic.rebuild(&labels, &m);
                     }
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => break,

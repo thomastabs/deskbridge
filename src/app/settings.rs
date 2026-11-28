@@ -159,6 +159,71 @@ impl App {
         ui.weak(tr(
             "Files are sent from the Files tab, or by dropping them on this window.",
         ));
+        save |= ui
+            .checkbox(
+                &mut self.cfg.show_switch_label,
+                tr("Show the machine's name on screen when the keyboard arrives"),
+            )
+            .changed();
+        save |= ui
+            .checkbox(
+                &mut self.cfg.repair_switches,
+                tr("Check the monitors after switching and retry any that missed it"),
+            )
+            .changed();
+        if self.cfg.role == Role::Host {
+            save |= ui
+                .checkbox(
+                    &mut self.cfg.pause_edges_fullscreen,
+                    tr("Pause screen edges while a full-screen app or game is in front"),
+                )
+                .changed();
+            save |= ui
+                .checkbox(
+                    &mut self.cfg.wake_on_shortcut,
+                    tr("A machine's shortcut wakes it when it is off (needs its MAC)"),
+                )
+                .changed();
+            ui.horizontal(|ui| {
+                let mut on = self.cfg.back_hotkey.is_some();
+                if ui
+                    .checkbox(&mut on, tr("Back to the previous machine:"))
+                    .changed()
+                {
+                    self.cfg.back_hotkey = on.then(|| Hotkey {
+                        vk: 0x08, // Backspace
+                        ctrl: true,
+                        alt: true,
+                        ..Hotkey::key(0)
+                    });
+                    save = true;
+                }
+                if let Some(hk) = &mut self.cfg.back_hotkey {
+                    save |= hotkey_editor(ui, "back-hotkey", hk);
+                }
+            });
+        }
+        ui.separator();
+
+        ui.heading(tr("Files"));
+        save |= ui
+            .checkbox(
+                &mut self.cfg.notify_files,
+                tr("Show a notice when files arrive"),
+            )
+            .changed();
+        let before = self.cfg.send_to_menu;
+        ui.add_enabled_ui(cfg!(windows), |ui| {
+            save |= ui
+                .checkbox(
+                    &mut self.cfg.send_to_menu,
+                    tr("Add the machines to Explorer's right-click \"Send to\" menu"),
+                )
+                .changed();
+        });
+        if before != self.cfg.send_to_menu {
+            save = true;
+        }
         ui.separator();
 
         ui.heading(tr("Startup"));
@@ -223,11 +288,162 @@ impl App {
             if ui.button(tr("Open log folder")).clicked() {
                 logfile::open_folder();
             }
-            ui.weak(tr("Attach deskbridge.log when reporting a problem."));
+            if ui.button(tr("Copy diagnostics")).clicked() {
+                let text = self.diagnostics();
+                ui.ctx().copy_text(text);
+                self.push_log("Diagnostics copied to the clipboard".into());
+            }
         });
+        ui.weak(tr(
+            "Attach deskbridge.log, or paste the diagnostics, when reporting a problem. \
+             Diagnostics leave out fingerprints and addresses.",
+        ));
+        ui.separator();
+
+        ui.heading(tr("Backup"));
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(cfg!(windows), egui::Button::new(tr("Export settings...")))
+                .clicked()
+            {
+                self.export_settings();
+            }
+            if ui
+                .add_enabled(cfg!(windows), egui::Button::new(tr("Import settings...")))
+                .clicked()
+            {
+                self.import_settings();
+            }
+        });
+        ui.weak(tr(
+            "Exports machines, monitors and options to a file. This PC's identity is not \
+             included: after importing on a new PC, add it again on the other machines.",
+        ));
 
         if save {
             self.save();
+        }
+    }
+
+    /// Text for bug reports: versions, settings and recent log lines, without
+    /// fingerprints or addresses.
+    pub(super) fn diagnostics(&self) -> String {
+        let mut cfg = self.cfg.clone();
+        let mut names = std::collections::HashMap::new();
+        for (i, m) in cfg.machines.iter_mut().enumerate() {
+            let fp = crate::identity::normalize(&m.fingerprint);
+            names.insert(fp.clone(), format!("machine{}", i + 1));
+            m.fingerprint = if fp.is_empty() {
+                String::new()
+            } else {
+                format!("machine{}", i + 1)
+            };
+            m.address = if m.address.is_empty() {
+                String::new()
+            } else {
+                "(set)".into()
+            };
+            m.mac = if m.mac.is_empty() {
+                String::new()
+            } else {
+                "(set)".into()
+            };
+        }
+        for p in cfg.profiles.values_mut() {
+            p.inputs = p
+                .inputs
+                .iter()
+                .map(|(fp, v)| (names.get(fp).cloned().unwrap_or_else(|| "other".into()), *v))
+                .collect();
+        }
+        cfg.peer_fingerprint.clear();
+        cfg.peer_addr.clear();
+        let mut out = format!(
+            "DeskBridge {} on {} ({}), administrator: {}\n",
+            updater::CURRENT_VERSION,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            self.elevated
+        );
+        out += &format!("links: {}\n", self.statuses.len());
+        for (k, st) in &self.statuses {
+            let who = names.get(k).cloned().unwrap_or_else(|| "listener".into());
+            let state = match st {
+                LinkStatus::Stopped => "stopped".to_string(),
+                LinkStatus::Listening { port } => format!("listening on {port}"),
+                LinkStatus::Connecting { .. } => "connecting".to_string(),
+                LinkStatus::Connected { version, .. } => format!("connected (peer {version})"),
+            };
+            out += &format!("  {who}: {state}\n");
+        }
+        out += "monitors:\n";
+        for m in &self.monitors {
+            out += &format!(
+                "  {}: showing {:?}, inputs {:?}, brightness {:?}\n",
+                m.id, m.current_input, m.supported_inputs, m.brightness
+            );
+        }
+        out += "settings:\n";
+        out += &serde_json::to_string_pretty(&cfg).unwrap_or_default();
+        out += "\nlog (last 200 lines):\n";
+        let start = self.log.len().saturating_sub(200);
+        for line in &self.log[start..] {
+            out += line;
+            out.push('\n');
+        }
+        out
+    }
+
+    fn export_settings(&mut self) {
+        #[cfg(windows)]
+        {
+            let Some(path) = rfd::FileDialog::new()
+                .set_file_name("deskbridge-settings.json")
+                .add_filter("JSON", &["json"])
+                .save_file()
+            else {
+                return;
+            };
+            let result = serde_json::to_vec_pretty(&self.cfg)
+                .map_err(anyhow::Error::from)
+                .and_then(|b| std::fs::write(&path, b).map_err(Into::into));
+            match result {
+                Ok(()) => self.push_log(format!("Settings exported to {}", path.display())),
+                Err(e) => self.push_log(format!("ERROR: export failed: {e:#}")),
+            }
+        }
+    }
+
+    fn import_settings(&mut self) {
+        #[cfg(windows)]
+        {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("JSON", &["json"])
+                .pick_file()
+            else {
+                return;
+            };
+            let parsed = std::fs::read(&path)
+                .map_err(anyhow::Error::from)
+                .and_then(|b| {
+                    serde_json::from_slice::<crate::config::Config>(&b).map_err(Into::into)
+                });
+            match parsed {
+                Ok(mut cfg) => {
+                    cfg.migrate();
+                    self.cfg = cfg;
+                    i18n::set_language(self.cfg.language);
+                    self.push_log(format!("Settings imported from {}", path.display()));
+                    let running = self.running();
+                    self.save();
+                    if running {
+                        self.core(CoreCmd::Start);
+                    }
+                }
+                Err(e) => self.push_log(format!(
+                    "ERROR: that is not a DeskBridge settings file: {e:#}"
+                )),
+            }
         }
     }
 

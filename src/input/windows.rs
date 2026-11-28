@@ -84,6 +84,8 @@ struct Shared {
     hotkey_down: AtomicU32,
     /// Held modifiers, from the hook's own key events (`mods` bits).
     held: AtomicU8,
+    /// Screen edges ignored (a full-screen app is in front).
+    edges_paused: AtomicBool,
     config: CaptureConfig,
     sink: CaptureSink,
 }
@@ -120,6 +122,7 @@ impl Capture {
                 parked: AtomicBool::new(false),
                 hotkey_down: AtomicU32::new(0),
                 held: AtomicU8::new(0),
+                edges_paused: AtomicBool::new(false),
                 config,
                 sink,
             }));
@@ -188,6 +191,13 @@ impl Capture {
         if let Some(s) = shared() {
             s.parked.store(false, SeqCst);
             warp_cursor(s.saved_x.load(SeqCst), s.saved_y.load(SeqCst));
+        }
+    }
+
+    /// Ignore screen edges (hotkeys keep working), e.g. during a game.
+    pub fn set_edges_paused(&self, paused: bool) {
+        if let Some(s) = shared() {
+            s.edges_paused.store(paused, SeqCst);
         }
     }
 
@@ -340,7 +350,8 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                     }
                     return 1;
                 }
-                if msg == WM_MOUSEMOVE && !s.config.edges.is_empty() {
+                if msg == WM_MOUSEMOVE && !s.config.edges.is_empty() && !s.edges_paused.load(SeqCst)
+                {
                     let r = virtual_screen();
                     let hit = s.config.edges.iter().find_map(|e| {
                         geometry::edge_hit(&r, *e, ms.pt.x, ms.pt.y).map(|pos| (*e, pos))

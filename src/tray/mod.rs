@@ -61,24 +61,59 @@ impl TrayState {
 pub struct Labels {
     pub open: String,
     pub toggle: String,
+    pub back: String,
+    pub go_to: String,
+    pub this_pc: String,
+    pub lock: String,
+    pub screenshot: String,
+    pub scenes: String,
+    /// The default scene: each monitor's own checkbox.
+    pub own_setting: String,
     pub no_update: String,
     pub install: String,
     pub quit: String,
 }
 
 /// Menu and icon actions the app reacts to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayAction {
     Show,
     Toggle,
+    Back,
+    /// Keyboard and mouse to this machine (`None` = this PC).
+    GoTo(Option<String>),
+    Lock(String),
+    /// Screenshot to the machine being driven (or the only connected one).
+    Screenshot,
+    Scene(String),
     InstallUpdate,
     Quit,
+}
+
+/// A machine for the tray menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayMachine {
+    pub fingerprint: String,
+    pub name: String,
+    pub connected: bool,
+}
+
+/// Everything the per-machine part of the menu shows.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TrayMenu {
+    pub machines: Vec<TrayMachine>,
+    /// Scene names, and the active one ("" = own setting).
+    pub scenes: Vec<String>,
+    pub active_scene: String,
+    /// Switching is possible here (the PC with the keyboard).
+    pub host: bool,
 }
 
 pub enum TrayMsg {
     State(TrayState),
     /// The version of an available update, or `None`.
     Update(Option<String>),
+    Menu(TrayMenu),
 }
 
 /// Cheap, cloneable handle for updating the icon from any thread.
@@ -94,6 +129,10 @@ impl TrayHandle {
 
     pub fn set_update(&self, version: Option<String>) {
         let _ = self.tx.send(TrayMsg::Update(version));
+    }
+
+    pub fn set_menu(&self, menu: TrayMenu) {
+        let _ = self.tx.send(TrayMsg::Menu(menu));
     }
 }
 

@@ -39,6 +39,9 @@ pub struct InputProfile {
     pub enabled: bool,
     /// Optional name shown instead of the model.
     pub label: String,
+    /// Saved (brightness, contrast) for the Day and Night presets.
+    pub day: Option<(u16, u16)>,
+    pub night: Option<(u16, u16)>,
 }
 
 impl Default for InputProfile {
@@ -50,6 +53,8 @@ impl Default for InputProfile {
             inputs: HashMap::new(),
             enabled: true,
             label: String::new(),
+            day: None,
+            night: None,
         }
     }
 }
@@ -251,6 +256,33 @@ pub struct Config {
     pub migrated_v5: bool,
     /// 0.6 migration ran (no fallback input for unconfigured machines).
     pub migrated_v6: bool,
+    /// A short label on screen when the keyboard arrives on this machine.
+    pub show_switch_label: bool,
+    /// A notice in the corner when files arrive.
+    pub notify_files: bool,
+    /// Machines appear in Explorer's right-click "Send to" menu.
+    pub send_to_menu: bool,
+    /// Goes back to the previous machine.
+    pub back_hotkey: Option<Hotkey>,
+    /// A machine's shortcut wakes it (Wake-on-LAN) when it is offline.
+    pub wake_on_shortcut: bool,
+    /// Screen edges do nothing while a full-screen app (a game) is in front.
+    pub pause_edges_fullscreen: bool,
+    /// After a switch, check every monitor and retry the ones that missed it.
+    pub repair_switches: bool,
+    /// Named sets of monitors that follow the keyboard.
+    pub scenes: Vec<Scene>,
+    /// The scene in use; empty = each monitor's own checkbox.
+    pub active_scene: String,
+}
+
+/// Which monitors switch with the keyboard, e.g. "Both screens" or "AOC only".
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Scene {
+    pub name: String,
+    /// Monitor ids that follow the keyboard in this scene.
+    pub monitors: Vec<String>,
 }
 
 impl Default for Config {
@@ -277,6 +309,15 @@ impl Default for Config {
             language: Language::System,
             migrated_v5: false,
             migrated_v6: false,
+            show_switch_label: true,
+            notify_files: true,
+            send_to_menu: true,
+            back_hotkey: None,
+            wake_on_shortcut: true,
+            pause_edges_fullscreen: true,
+            repair_switches: true,
+            scenes: Vec::new(),
+            active_scene: String::new(),
         }
     }
 }
@@ -304,8 +345,23 @@ impl Config {
         ids.extend(rest);
         ids.into_iter()
             .filter_map(|id| self.profiles.get(id).map(|p| (id.clone(), p.clone())))
-            .filter(|(id, p)| p.enabled && !crate::monitor::is_unidentified(id))
+            .filter(|(id, p)| self.follows(id, p) && !crate::monitor::is_unidentified(id))
             .collect()
+    }
+
+    /// Does this monitor switch with the keyboard (scene, or its checkbox)?
+    pub fn follows(&self, id: &str, p: &InputProfile) -> bool {
+        match self.scene() {
+            Some(sc) => sc.monitors.iter().any(|m| m == id),
+            None => p.enabled,
+        }
+    }
+
+    pub fn scene(&self) -> Option<&Scene> {
+        if self.active_scene.is_empty() {
+            return None;
+        }
+        self.scenes.iter().find(|s| s.name == self.active_scene)
     }
 
     /// The monitor inputs that show `target` (a machine fingerprint, or
@@ -481,6 +537,36 @@ mod tests {
         assert!(!cfg.profiles.contains_key("Generic PnP Monitor"));
         cfg.migrate();
         assert_eq!(cfg.machines.len(), 1, "migration runs once");
+    }
+
+    #[test]
+    fn scenes_choose_which_monitors_follow() {
+        let mut cfg = Config::default();
+        cfg.profiles.insert("aoc".into(), InputProfile::default());
+        cfg.profiles.insert(
+            "lenovo".into(),
+            InputProfile {
+                enabled: false,
+                ..Default::default()
+            },
+        );
+        cfg.monitor_order = vec!["aoc".into(), "lenovo".into()];
+        let ids = |c: &Config| {
+            c.plan_for(None)
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&cfg), vec!["aoc"]);
+        cfg.scenes.push(Scene {
+            name: "Both".into(),
+            monitors: vec!["lenovo".into(), "aoc".into()],
+        });
+        cfg.active_scene = "Both".into();
+        // The user's monitor order still decides the order.
+        assert_eq!(ids(&cfg), vec!["aoc", "lenovo"]);
+        cfg.active_scene = "Gone".into();
+        assert_eq!(ids(&cfg), vec!["aoc"]);
     }
 
     #[test]

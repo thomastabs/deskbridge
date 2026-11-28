@@ -32,7 +32,7 @@ pub const LISTENER: &str = "";
 /// Commands from the GUI.
 pub enum CoreCmd {
     /// Store new settings. Link settings take effect on the next `Start`.
-    Apply(Config),
+    Apply(Box<Config>),
     Start,
     Stop,
     /// Host: next machine in the cycle (this PC -> each machine -> back).
@@ -53,6 +53,14 @@ pub enum CoreCmd {
         paths: Vec<PathBuf>,
     },
     CancelTransfer(u64),
+    /// Host: back to the machine used before the current one.
+    Back,
+    /// Screenshot of all screens, sent like `SendFiles`.
+    SendScreenshot {
+        fingerprint: Option<String>,
+    },
+    /// Use this monitor scene ("" = each monitor's checkbox). Saved.
+    SetScene(String),
 }
 
 /// What the controller reports to the GUI.
@@ -67,6 +75,8 @@ pub enum UiEvent {
     /// Client: the host driving this machine, if any.
     Active(Option<String>),
     Transfer(Progress),
+    /// The monitor scene changed from outside the window (tray).
+    Scene(String),
     Log(String),
 }
 
@@ -75,11 +85,23 @@ enum Event {
     Link(String, LinkEvent),
     Capture(CaptureEvent),
     Log(String),
+    /// Once a second: full-screen check, queued "Send to" requests.
+    Tick,
 }
 
 #[derive(Clone)]
 pub struct Core {
     tx: Sender<Event>,
+}
+
+/// Where the controller reads and writes files.
+pub struct Paths {
+    /// Received files.
+    pub inbox: PathBuf,
+    /// "Send to" requests from Explorer.
+    pub outbox: Option<PathBuf>,
+    /// Save the config when the tray changes it.
+    pub save_config: bool,
 }
 
 impl Core {
@@ -89,19 +111,33 @@ impl Core {
         monitors: Sender<monitor::Cmd>,
         ui: impl Fn(UiEvent) + Send + Sync + 'static,
     ) -> Core {
-        Self::spawn_with_inbox(identity, cfg, monitors, files::inbox(), ui)
+        let paths = Paths {
+            inbox: files::inbox(),
+            outbox: Some(files::outbox()),
+            save_config: true,
+        };
+        Self::spawn_with(identity, cfg, monitors, paths, ui)
     }
 
-    /// `spawn`, saving received files in `inbox`.
-    pub fn spawn_with_inbox(
+    /// `spawn` with explicit folders (tests use temporary ones).
+    pub fn spawn_with(
         identity: Arc<Identity>,
         cfg: Config,
         monitors: Sender<monitor::Cmd>,
-        inbox: PathBuf,
+        paths: Paths,
         ui: impl Fn(UiEvent) + Send + Sync + 'static,
     ) -> Core {
         let (tx, rx) = mpsc::channel::<Event>();
         let self_tx = tx.clone();
+        let tick_tx = tx.clone();
+        thread::Builder::new()
+            .name("deskbridge-tick".into())
+            .spawn(move || {
+                while tick_tx.send(Event::Tick).is_ok() {
+                    thread::sleep(Duration::from_secs(1));
+                }
+            })
+            .expect("spawning the timer thread");
         let ui: Arc<dyn Fn(UiEvent) + Send + Sync> = Arc::new(ui);
         thread::Builder::new()
             .name("deskbridge-core".into())
@@ -125,7 +161,10 @@ impl Core {
                     leave_edge: Edge::None,
                     return_plan: Vec::new(),
                     snapshot: None,
-                    transfers: Transfers::new(report, inbox),
+                    transfers: Transfers::new(report, paths.inbox.clone()),
+                    paths,
+                    previous: None,
+                    edges_paused: false,
                 };
                 for ev in rx {
                     c.handle(ev);
@@ -162,6 +201,11 @@ struct Controller {
     /// Window positions saved before this machine's monitors went away.
     snapshot: Option<Snapshot>,
     transfers: Transfers,
+    paths: Paths,
+    /// Host: where the keyboard was before the current machine, for Back.
+    previous: Option<Option<String>>,
+    /// Screen edges paused for a full-screen app.
+    edges_paused: bool,
 }
 
 impl Controller {
@@ -183,13 +227,14 @@ impl Controller {
             }
             Event::Capture(c) => self.on_capture(c),
             Event::Log(s) => self.log(s),
+            Event::Tick => self.tick(),
         }
     }
 
     fn on_cmd(&mut self, cmd: CoreCmd) {
         match cmd {
             CoreCmd::Apply(cfg) => {
-                self.cfg = cfg;
+                self.cfg = *cfg;
                 if self.capture.is_some() {
                     self.start_capture();
                 }
@@ -231,7 +276,11 @@ impl Controller {
                 let peer = match self.cfg.role {
                     Role::Host => fingerprint
                         .map(|f| identity::normalize(&f))
-                        .or(self.target.clone()),
+                        .or(self.target.clone())
+                        .or_else(|| match self.connected_machines().as_slice() {
+                            [only] => Some(only.clone()),
+                            _ => None,
+                        }),
                     Role::Client => self.client_peer(),
                 };
                 let Some(peer) = peer.filter(|p| self.is_connected(&self.link_key(p))) else {
@@ -250,6 +299,27 @@ impl Controller {
                     self.cfg.machine_name(&peer)
                 ));
                 self.send_files(&peer, items);
+            }
+            CoreCmd::Back => self.hotkey(HotkeyAction::Back),
+            CoreCmd::SendScreenshot { fingerprint } => match crate::desktop::screenshot_file() {
+                Ok(path) => self.on_cmd(CoreCmd::SendFiles {
+                    fingerprint,
+                    paths: vec![path],
+                }),
+                Err(e) => self.log(format!("screenshot failed: {e:#}")),
+            },
+            CoreCmd::SetScene(name) => {
+                self.cfg.active_scene = name.clone();
+                if self.paths.save_config {
+                    if let Err(e) = self.cfg.save() {
+                        self.log(format!("ERROR saving config: {e}"));
+                    }
+                }
+                self.log(match self.cfg.scene() {
+                    Some(s) => format!("monitors that follow: {}", s.name),
+                    None => "monitors that follow: each monitor's own setting".into(),
+                });
+                (self.ui)(UiEvent::Scene(name));
             }
             CoreCmd::CancelTransfer(id) => {
                 let links = &self.links;
@@ -347,6 +417,9 @@ impl Controller {
             edges: Vec::new(),
             hotkeys: vec![(self.cfg.hotkey, HotkeyAction::Toggle)],
         };
+        if let Some(hk) = self.cfg.back_hotkey {
+            config.hotkeys.push((hk, HotkeyAction::Back));
+        }
         for m in self.cfg.machines.iter().filter(|m| m.connect) {
             let fp = identity::normalize(&m.fingerprint);
             if m.edge != Edge::None && !config.edges.contains(&m.edge) {
@@ -482,7 +555,11 @@ impl Controller {
         if plan.is_empty() {
             return;
         }
-        let _ = self.monitors.send(monitor::Cmd::Apply { plan, quiet });
+        let _ = self.monitors.send(monitor::Cmd::Apply {
+            plan,
+            quiet,
+            repair: self.cfg.repair_switches && !quiet,
+        });
     }
 
     fn apply_plan_later(&self, plan: Plan, delay: Duration) {
@@ -492,7 +569,11 @@ impl Controller {
         let tx = self.monitors.clone();
         thread::spawn(move || {
             thread::sleep(delay);
-            let _ = tx.send(monitor::Cmd::Apply { plan, quiet: true });
+            let _ = tx.send(monitor::Cmd::Apply {
+                plan,
+                quiet: true,
+                repair: false,
+            });
         });
     }
 
@@ -594,7 +675,23 @@ impl Controller {
                 })
             }
             HotkeyAction::Machine(fp) if self.target.as_deref() == Some(fp.as_str()) => None,
-            HotkeyAction::Machine(fp) => Some(fp),
+            HotkeyAction::Machine(fp) => {
+                if !self.is_connected(&fp) && self.cfg.wake_on_shortcut {
+                    self.wake(&fp);
+                }
+                Some(fp)
+            }
+            HotkeyAction::Back => match self.previous.clone() {
+                Some(p) if p.as_ref().is_none_or(|fp| self.is_connected(fp)) => p,
+                Some(_) => {
+                    self.log("the previous machine is not connected");
+                    self.target.clone()
+                }
+                None => {
+                    self.log("no previous machine yet");
+                    self.target.clone()
+                }
+            },
         };
         if next == self.target {
             // Nothing changes: the hook stopped forwarding as a fail-safe.
@@ -730,8 +827,60 @@ impl Controller {
                 self.log("keyboard and mouse: this PC");
             }
         }
+        if new.is_none() && self.cfg.show_switch_label {
+            crate::osd::flash(self.cfg.machine_name.clone());
+        }
+        self.previous = Some(old);
         self.target = new.clone();
         (self.ui)(UiEvent::Active(new));
+    }
+
+    /// Sends a Wake-on-LAN packet to a saved machine that has a MAC.
+    fn wake(&self, fp: &str) {
+        let Some(m) = self.cfg.machine_by_fp(fp) else {
+            return;
+        };
+        if m.mac.trim().is_empty() {
+            return;
+        }
+        match crate::wol::wake(&m.mac) {
+            Ok(()) => {
+                self.log(format!(
+                    "{} is not connected: sent a wake-up packet",
+                    m.name
+                ));
+                if self.cfg.show_switch_label {
+                    crate::osd::flash(crate::i18n::trf("Waking {0}...", &[&m.name]));
+                }
+            }
+            Err(e) => self.log(format!("wake failed: {e:#}")),
+        }
+    }
+
+    fn tick(&mut self) {
+        // Full-screen app in front: pause the screen edges (not hotkeys).
+        if let Some(c) = &self.capture {
+            let pause = self.cfg.pause_edges_fullscreen
+                && self.target.is_none()
+                && crate::desktop::foreground_is_fullscreen();
+            if pause != self.edges_paused {
+                self.edges_paused = pause;
+                c.set_edges_paused(pause);
+                self.log(if pause {
+                    "a full-screen app is in front: screen edges paused (hotkeys still work)"
+                } else {
+                    "screen edges active again"
+                });
+            }
+        }
+        if let Some(dir) = &self.paths.outbox {
+            for q in files::take_queued(dir) {
+                self.on_cmd(CoreCmd::SendFiles {
+                    fingerprint: Some(q.fingerprint),
+                    paths: q.paths,
+                });
+            }
+        }
     }
 
     // --------------------------------------------------------- both sides
@@ -774,6 +923,26 @@ impl Controller {
                     }
                 });
                 if let Some(paths) = saved {
+                    if self.cfg.notify_files {
+                        let text = match paths.as_slice() {
+                            [one] => crate::i18n::trf(
+                                "{0} sent {1}. Click to open.",
+                                &[
+                                    &self.cfg.machine_name(&peer),
+                                    &one.file_name().unwrap_or_default().to_string_lossy(),
+                                ],
+                            ),
+                            many => crate::i18n::trf(
+                                "{0} sent {1} items. Click to open.",
+                                &[&self.cfg.machine_name(&peer), &many.len()],
+                            ),
+                        };
+                        let open = match paths.as_slice() {
+                            [one] => Some(one.clone()),
+                            _ => Some(self.paths.inbox.clone()),
+                        };
+                        crate::osd::notify(text, open);
+                    }
                     let names: Vec<String> = paths
                         .iter()
                         .filter_map(|p| p.file_name())
@@ -818,6 +987,9 @@ impl Controller {
                     self.restore_windows();
                 }
                 (self.ui)(UiEvent::Active(Some(peer.clone())));
+                if was.is_none() && self.cfg.show_switch_label {
+                    crate::osd::flash(self.cfg.machine_name.clone());
+                }
                 self.log(format!("driven by {}", self.cfg.machine_name(&peer)));
             }
             Message::Leave { plan, .. } => {
@@ -923,7 +1095,7 @@ mod tests {
         /// The next monitor plan this machine applies.
         fn next_plan(&self) -> (Plan, bool) {
             match self.mon.recv_timeout(WAIT) {
-                Ok(monitor::Cmd::Apply { plan, quiet }) => (plan, quiet),
+                Ok(monitor::Cmd::Apply { plan, quiet, .. }) => (plan, quiet),
                 Ok(other) => panic!("unexpected monitor command {other:?}"),
                 Err(_) => panic!("no monitor plan"),
             }
@@ -944,12 +1116,17 @@ mod tests {
             .port()
     }
 
-    fn spawn(id: Arc<Identity>, cfg: Config, inbox: PathBuf) -> Node {
+    fn spawn(id: Arc<Identity>, cfg: Config, inbox: PathBuf, outbox: Option<PathBuf>) -> Node {
         let (ui_tx, ui) = mpsc::channel();
         let (mon_tx, mon) = mpsc::channel();
         let fp = identity::normalize(&id.fingerprint);
         let ui_tx = Mutex::new(ui_tx);
-        let core = Core::spawn_with_inbox(id, cfg, mon_tx, inbox, move |e| {
+        let paths = Paths {
+            inbox,
+            outbox,
+            save_config: false,
+        };
+        let core = Core::spawn_with(id, cfg, mon_tx, paths, move |e| {
             let _ = ui_tx.lock().unwrap().send(e);
         });
         Node { core, ui, mon, fp }
@@ -1020,9 +1197,13 @@ mod tests {
             });
             c
         };
-        let l1 = spawn(id1, client("L1", p1), dir.join("in-l1"));
-        let l2 = spawn(id2, client("L2", p2), dir.join("in-l2"));
-        let host = spawn(hid, host, dir.join("in-host"));
+        host.scenes.push(crate::config::Scene {
+            name: "MON only".into(),
+            monitors: vec!["MON".into()],
+        });
+        let l1 = spawn(id1, client("L1", p1), dir.join("in-l1"), None);
+        let l2 = spawn(id2, client("L2", p2), dir.join("in-l2"), None);
+        let host = spawn(hid, host, dir.join("in-host"), Some(dir.join("outbox")));
         for n in [&l1, &l2, &host] {
             n.core.send(CoreCmd::Start);
         }
@@ -1156,6 +1337,62 @@ mod tests {
             _ => None,
         });
         assert_eq!(std::fs::read_to_string(back).unwrap(), body);
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+
+    #[test]
+    fn back_returns_to_the_previous_machine() {
+        let d = desk("back");
+        let (h, l1, l2) = (&d.host, &d.l1, &d.l2);
+        h.core.send(CoreCmd::Back); // nothing to go back to yet
+        h.no_plan();
+        h.core.send(CoreCmd::SwitchTo(Some(l1.fp.clone())));
+        let _ = h.next_plan();
+        l1.wait_active(Some(&h.fp));
+        h.core.send(CoreCmd::SwitchTo(Some(l2.fp.clone())));
+        let _ = l1.next_plan();
+        l2.wait_active(Some(&h.fp));
+        h.core.send(CoreCmd::Back);
+        // L2 is on screen, so L2 switches the monitors to L1.
+        assert_eq!(l2.next_plan().0, plan(&[("MON", 0x11), ("MON2", 0x10)]));
+        l1.wait_active(Some(&h.fp));
+        h.core.send(CoreCmd::Back);
+        assert_eq!(l1.next_plan().0, plan(&[("MON", 0x12)]));
+        l2.wait_active(Some(&h.fp));
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+
+    #[test]
+    fn a_scene_limits_which_monitors_follow() {
+        let d = desk("scene");
+        let (h, l1) = (&d.host, &d.l1);
+        h.core.send(CoreCmd::SetScene("MON only".into()));
+        h.wait_ui("scene", |e| {
+            matches!(e, UiEvent::Scene(n) if n == "MON only").then_some(())
+        });
+        h.core.send(CoreCmd::SwitchTo(Some(l1.fp.clone())));
+        assert_eq!(h.next_plan().0, plan(&[("MON", 0x11)]));
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+
+    #[test]
+    fn explorer_send_to_requests_are_picked_up() {
+        let d = desk("sendto");
+        let src = d.dir.join("photo.jpg");
+        std::fs::write(&src, b"not really a photo").unwrap();
+        files::queue(
+            &d.dir.join("outbox"),
+            &files::Queued {
+                fingerprint: d.l1.fp.clone(),
+                paths: vec![src],
+            },
+        )
+        .unwrap();
+        let saved = d.l1.wait_ui("queued file received", |e| match e {
+            UiEvent::Transfer(p) if p.incoming && p.state == TransferState::Done => p.path.clone(),
+            _ => None,
+        });
+        assert_eq!(std::fs::read(saved).unwrap(), b"not really a photo");
         let _ = std::fs::remove_dir_all(&d.dir);
     }
 

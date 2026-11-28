@@ -90,10 +90,21 @@ impl App {
                     self.send_paths(paths);
                 }
             }
+            if ui
+                .add_enabled(ok, egui::Button::new(tr("Send a screenshot")))
+                .on_hover_text(tr(
+                    "Captures all of this machine's screens and sends the picture.",
+                ))
+                .clicked()
+            {
+                self.core(CoreCmd::SendScreenshot {
+                    fingerprint: current.clone(),
+                });
+            }
             if ui.button(tr("Open received files")).clicked() {
                 let dir = inbox();
                 let _ = std::fs::create_dir_all(&dir);
-                open_in_explorer(&dir);
+                crate::osd::open_path(&dir);
             }
         });
         ui.weak(tr(
@@ -146,7 +157,7 @@ impl App {
                                 );
                                 if let Some(p) = &t.path {
                                     if t.incoming && ui.small_button(tr("Show")).clicked() {
-                                        open_in_explorer(p.parent().unwrap_or(p));
+                                        crate::osd::open_path(p);
                                     }
                                 }
                             }
@@ -185,11 +196,4 @@ fn pick_files() -> Option<Vec<PathBuf>> {
 #[cfg(not(windows))]
 fn pick_folder() -> Option<Vec<PathBuf>> {
     None
-}
-
-fn open_in_explorer(path: &std::path::Path) {
-    #[cfg(windows)]
-    let _ = std::process::Command::new("explorer").arg(path).spawn();
-    #[cfg(not(windows))]
-    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }

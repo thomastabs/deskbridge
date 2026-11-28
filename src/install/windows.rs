@@ -62,6 +62,51 @@ pub fn has_desktop_shortcut() -> bool {
     desktop_shortcut().is_some_and(|p| p.exists())
 }
 
+/// Explorer's right-click "Send to" folder.
+fn send_to_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"Microsoft\Windows\SendTo"))
+}
+
+const SEND_TO_PREFIX: &str = "DeskBridge - ";
+
+/// Puts one "DeskBridge - <machine>" entry per machine in Explorer's
+/// "Send to" menu (and removes old ones). Each runs
+/// `deskbridge.exe --send <fingerprint> <files...>`.
+pub fn sync_send_to(machines: &[(String, String)]) -> anyhow::Result<()> {
+    let Some(dir) = send_to_dir() else {
+        return Ok(());
+    };
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with(SEND_TO_PREFIX) && name.ends_with(".lnk") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    if machines.is_empty() {
+        return Ok(());
+    }
+    let exe = installed_exe()
+        .filter(|p| p.exists())
+        .map(Ok)
+        .unwrap_or_else(std::env::current_exe)?;
+    for (name, fp) in machines {
+        let safe: String = name
+            .chars()
+            .map(|c| if r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
+            .collect();
+        let link = dir.join(format!("{SEND_TO_PREFIX}{}.lnk", safe.trim()));
+        let mut sl = mslnk::ShellLink::new(&exe).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        sl.set_name(Some(format!("Send to {name} with DeskBridge")));
+        sl.set_arguments(Some(format!("--send {fp}")));
+        sl.set_icon_location(Some(exe.to_string_lossy().into_owned()));
+        sl.create_lnk(&link)
+            .map_err(|e| anyhow::anyhow!("creating {}: {e:?}", link.display()))?;
+    }
+    Ok(())
+}
+
 fn create_shortcut(target: &Path, link: &Path) -> anyhow::Result<()> {
     if let Some(dir) = link.parent() {
         std::fs::create_dir_all(dir)?;
@@ -206,6 +251,7 @@ pub fn uninstall() -> anyhow::Result<()> {
         let _ = std::fs::remove_file(link);
     }
     let _ = tray::set_autostart(false);
+    let _ = sync_send_to(&[]);
     let key = wide(UNINSTALL_KEY);
     unsafe {
         RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr());

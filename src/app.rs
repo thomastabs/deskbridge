@@ -57,6 +57,16 @@ pub struct App {
     active: Option<String>,
     /// Transfers by id, newest last.
     transfers: Vec<Progress>,
+    tray: tray::TrayHandle,
+    menu_base: Arc<Mutex<MenuBase>>,
+    /// Recent switches, newest last.
+    history: Vec<Switch>,
+    /// Brightness/contrast slider values by (monitor, VCP code).
+    vcp: HashMap<(String, u8), u16>,
+    /// Input test results by monitor.
+    tested: HashMap<String, Vec<(u16, String)>>,
+    /// Name typed for a new monitor scene.
+    new_scene: String,
     /// Files received since the Files tab was last opened.
     unseen_files: usize,
     /// Files tab: where to send (fingerprint).
@@ -85,6 +95,63 @@ pub struct App {
     desktop_shortcut: bool,
     uninstall_armed: bool,
     help_filter: String,
+}
+
+/// What the tray menu needs from the settings; the app refreshes it on every
+/// save, and the controller callback combines it with live link states.
+#[derive(Default, Clone)]
+pub(crate) struct MenuBase {
+    machines: Vec<(String, String)>,
+    scenes: Vec<String>,
+    active_scene: String,
+    host: bool,
+}
+
+impl MenuBase {
+    fn of(cfg: &Config) -> Self {
+        MenuBase {
+            machines: cfg
+                .machines
+                .iter()
+                .map(|m| (identity::normalize(&m.fingerprint), m.name.clone()))
+                .collect(),
+            scenes: cfg.scenes.iter().map(|s| s.name.clone()).collect(),
+            active_scene: cfg.active_scene.clone(),
+            host: cfg.role == Role::Host,
+        }
+    }
+
+    fn menu(&self, statuses: &HashMap<String, LinkStatus>) -> tray::TrayMenu {
+        let connected = |fp: &str| {
+            statuses.iter().any(|(k, s)| match s {
+                LinkStatus::Connected { fingerprint, .. } => {
+                    k == fp || identity::normalize(fingerprint) == fp
+                }
+                _ => false,
+            })
+        };
+        tray::TrayMenu {
+            machines: self
+                .machines
+                .iter()
+                .map(|(fp, name)| tray::TrayMachine {
+                    fingerprint: fp.clone(),
+                    name: name.clone(),
+                    connected: connected(fp),
+                })
+                .collect(),
+            scenes: self.scenes.clone(),
+            active_scene: self.active_scene.clone(),
+            host: self.host,
+        }
+    }
+}
+
+/// One entry of the switch history.
+#[derive(Clone)]
+pub(crate) struct Switch {
+    pub when: String,
+    pub to: String,
 }
 
 /// The tray colour for a set of link statuses.
@@ -128,6 +195,7 @@ impl App {
         let guards = UpdateGuards::default();
         guards.hidden.store(background, Ordering::SeqCst);
 
+        let menu_base = Arc::new(Mutex::new(MenuBase::of(&cfg)));
         let (ui_tx, ui_rx) = mpsc::channel();
         let core = identity.as_ref().ok().map(|id| {
             let ctx = cc.egui_ctx.clone();
@@ -137,15 +205,25 @@ impl App {
             // The controller reports here even while the window is hidden,
             // so the tray icon always shows the real state.
             let state = Mutex::new((HashMap::<String, LinkStatus>::new(), false));
+            let base = menu_base.clone();
             Core::spawn(id.clone(), cfg.clone(), mon_tx.clone(), move |ev| {
                 if let Ok(mut st) = state.lock() {
                     match &ev {
                         UiEvent::Status { key, status } => {
                             st.0.insert(key.clone(), status.clone());
+                            if let Ok(b) = base.lock() {
+                                tray_handle.set_menu(b.menu(&st.0));
+                            }
                         }
                         UiEvent::Active(a) => {
                             st.1 = a.is_some();
                             busy.store(a.is_some(), Ordering::SeqCst);
+                        }
+                        UiEvent::Scene(name) => {
+                            if let Ok(mut b) = base.lock() {
+                                b.active_scene = name.clone();
+                                tray_handle.set_menu(b.menu(&st.0));
+                            }
                         }
                         UiEvent::Log(line) => logfile::write(line),
                         UiEvent::Transfer(_) => {}
@@ -186,9 +264,21 @@ impl App {
             let labels = tray::Labels {
                 open: tr("Open DeskBridge").into(),
                 toggle: trf("Switch machines ({0})", &[&cfg.hotkey.label()]),
+                back: tr("Back to the previous machine").into(),
+                go_to: tr("Keyboard and mouse to").into(),
+                this_pc: tr("This PC").into(),
+                lock: tr("Lock the screen of").into(),
+                screenshot: tr("Send a screenshot").into(),
+                scenes: tr("Monitors that follow").into(),
+                own_setting: tr("Each monitor's own setting").into(),
                 no_update: tr("No update available").into(),
                 install: tr("Install update {0}").into(),
                 quit: tr("Quit").into(),
+            };
+            let send = move |cmd: CoreCmd| {
+                if let Some(c) = &core {
+                    c.send(cmd);
+                }
             };
             tray::spawn(tray_rx, labels, move |action| match action {
                 TrayAction::Show => {
@@ -199,11 +289,15 @@ impl App {
                 TrayAction::InstallUpdate => {
                     let _ = update_tx.send(UpdateCmd::Install);
                 }
-                TrayAction::Toggle => {
-                    if let Some(c) = &core {
-                        c.send(CoreCmd::Toggle);
-                    }
-                }
+                TrayAction::Toggle => send(CoreCmd::Toggle),
+                TrayAction::Back => send(CoreCmd::Back),
+                TrayAction::GoTo(fp) => send(CoreCmd::SwitchTo(fp)),
+                TrayAction::Lock(fp) => send(CoreCmd::Remote {
+                    fingerprint: fp,
+                    cmd: crate::protocol::RemoteCommand::Lock,
+                }),
+                TrayAction::Screenshot => send(CoreCmd::SendScreenshot { fingerprint: None }),
+                TrayAction::Scene(name) => send(CoreCmd::SetScene(name)),
                 // Hooks, sockets and the tray are all released by the OS.
                 TrayAction::Quit => std::process::exit(0),
             })
@@ -224,6 +318,12 @@ impl App {
             statuses: HashMap::new(),
             active: None,
             transfers: Vec::new(),
+            tray: tray_handle.clone(),
+            menu_base,
+            history: Vec::new(),
+            vcp: HashMap::new(),
+            tested: HashMap::new(),
+            new_scene: String::new(),
             unseen_files: 0,
             file_target: None,
             hwnd,
@@ -253,6 +353,10 @@ impl App {
             app.tab = Tab::Help;
         }
         app.sync_discovery();
+        app.sync_send_to();
+        if let Ok(b) = app.menu_base.lock() {
+            app.tray.set_menu(b.menu(&app.statuses));
+        }
         if app.elevated {
             app.push_log("Running as administrator".into());
         }
@@ -299,15 +403,37 @@ impl App {
     }
 
     fn apply(&mut self) {
-        self.core(CoreCmd::Apply(self.cfg.clone()));
+        self.core(CoreCmd::Apply(Box::new(self.cfg.clone())));
     }
 
     fn save(&mut self) {
         self.apply();
+        if let Ok(mut b) = self.menu_base.lock() {
+            *b = MenuBase::of(&self.cfg);
+            self.tray.set_menu(b.menu(&self.statuses));
+        }
+        self.sync_send_to();
         self.sync_discovery();
         match self.cfg.save() {
             Ok(()) => {}
             Err(e) => self.push_log(format!("ERROR saving config: {e}")),
+        }
+    }
+
+    /// Keeps Explorer's "Send to" entries in step with the machines.
+    fn sync_send_to(&mut self) {
+        let list: Vec<(String, String)> = if self.cfg.send_to_menu {
+            self.cfg
+                .machines
+                .iter()
+                .map(|m| (m.name.clone(), identity::normalize(&m.fingerprint)))
+                .filter(|(_, fp)| !fp.is_empty())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if let Err(e) = install::sync_send_to(&list) {
+            self.push_log(format!("ERROR: Send to menu: {e:#}"));
         }
     }
 
@@ -339,7 +465,23 @@ impl App {
             match ev {
                 Event::Monitors(m) => {
                     self.push_log(format!("Found {} monitor(s)", m.len()));
+                    for mon in &m {
+                        for (code, v) in [
+                            (monitor::BRIGHTNESS, mon.brightness),
+                            (monitor::CONTRAST, mon.contrast),
+                        ] {
+                            if let Some((cur, _)) = v {
+                                self.vcp.insert((mon.id.clone(), code), cur);
+                            }
+                        }
+                    }
                     self.monitors = m;
+                }
+                Event::Tested { id, results } => {
+                    for (v, r) in &results {
+                        self.push_log(format!("{id}: {}: {r}", monitor::input_name(*v)));
+                    }
+                    self.tested.insert(id, results);
                 }
                 Event::Capabilities { id, text } => {
                     self.caps.insert(id, text);
@@ -376,7 +518,21 @@ impl App {
                         d.update(|b| b.connected = connected);
                     }
                 }
-                UiEvent::Active(a) => self.active = a,
+                UiEvent::Active(a) => {
+                    let to = match &a {
+                        Some(fp) => self.cfg.machine_name(fp),
+                        None => self.cfg.machine_name.clone(),
+                    };
+                    let when = logfile::timestamp(std::time::SystemTime::now());
+                    // "2026-11-28 13:25:07Z" -> "13:25:07"
+                    let when = when.get(11..19).unwrap_or(&when).to_string();
+                    self.history.push(Switch { when, to });
+                    if self.history.len() > 20 {
+                        self.history.remove(0);
+                    }
+                    self.active = a;
+                }
+                UiEvent::Scene(name) => self.cfg.active_scene = name,
                 UiEvent::Log(s) => self.show_log(s),
                 UiEvent::Transfer(p) => {
                     if p.incoming && p.state == crate::files::TransferState::Done {
@@ -437,7 +593,24 @@ impl App {
                     }
                 }
             }
+            let has_presets = self
+                .cfg
+                .profiles
+                .values()
+                .any(|p| p.day.is_some() || p.night.is_some());
+            if has_presets {
+                ui.separator();
+                if ui.button(tr("Day")).clicked() {
+                    self.apply_preset(false);
+                }
+                if ui.button(tr("Night")).clicked() {
+                    self.apply_preset(true);
+                }
+            }
         });
+        if host {
+            changed |= self.scenes_ui(ui);
+        }
         ui.weak(if host {
             tr(
                 "For each monitor, pick the input every machine is plugged into. \
@@ -464,6 +637,13 @@ impl App {
         let mut move_req: Option<(String, isize)> = None;
 
         let mut forget: Option<String> = None;
+        let scene = self.cfg.scene().cloned();
+        let scene_idx = self
+            .cfg
+            .scenes
+            .iter()
+            .position(|s| Some(s) == scene.as_ref());
+        let mut scene_toggles: Vec<(String, bool)> = Vec::new();
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (i, m) in ordered.iter().enumerate() {
                 if monitor::is_unidentified(&m.id) {
@@ -500,7 +680,17 @@ impl App {
                             });
                         });
                         ui.horizontal(|ui| {
-                            changed |= ui.checkbox(&mut p.enabled, tr("Switch with keyboard & mouse")).changed();
+                            let mut follows = match &scene {
+                                Some(sc) => sc.monitors.contains(&m.id),
+                                None => p.enabled,
+                            };
+                            if ui.checkbox(&mut follows, tr("Switch with keyboard & mouse")).changed() {
+                                match scene_idx {
+                                    Some(_) => scene_toggles.push((m.id.clone(), follows)),
+                                    None => p.enabled = follows,
+                                }
+                                changed = true;
+                            }
                             ui.label(tr("Name:"));
                             changed |= ui
                                 .add(egui::TextEdit::singleline(&mut p.label).hint_text(&m.name).desired_width(160.0))
@@ -576,11 +766,65 @@ impl App {
                                 );
                             }
                         }
+                        // Brightness and contrast, when the monitor reports them.
+                        for (code, label, info) in [
+                            (monitor::BRIGHTNESS, tr("Brightness"), m.brightness),
+                            (monitor::CONTRAST, tr("Contrast"), m.contrast),
+                        ] {
+                            let Some((cur, max)) = info else { continue };
+                            let v = self.vcp.entry((m.id.clone(), code)).or_insert(cur);
+                            ui.horizontal(|ui| {
+                                ui.label(label);
+                                let r = ui.add(egui::Slider::new(v, 0..=max.max(1)));
+                                if r.changed() {
+                                    let _ = self.mon_tx.send(Cmd::SetVcp { id: m.id.clone(), code, value: *v });
+                                }
+                            });
+                        }
+                        if m.brightness.is_some() {
+                            let b = self.vcp.get(&(m.id.clone(), monitor::BRIGHTNESS)).copied().unwrap_or(0);
+                            let c = self.vcp.get(&(m.id.clone(), monitor::CONTRAST)).copied().unwrap_or(0);
+                            ui.horizontal(|ui| {
+                                if ui.small_button(tr("Save as Day")).clicked() {
+                                    p.day = Some((b, c));
+                                    changed = true;
+                                }
+                                if ui.small_button(tr("Save as Night")).clicked() {
+                                    p.night = Some((b, c));
+                                    changed = true;
+                                }
+                                let show = |x: Option<(u16, u16)>| x.map(|(b, c)| format!("{b}/{c}")).unwrap_or_else(|| "-".into());
+                                ui.weak(trf("Day {0}, Night {1} (brightness/contrast)", &[&show(p.day), &show(p.night)]));
+                            });
+                        }
                         ui.horizontal(|ui| {
                             if ui.button(tr("Read capabilities")).clicked() {
                                 let _ = self.mon_tx.send(Cmd::ReadCapabilities { id: m.id.clone() });
                             }
+                            let back = m.current_input.unwrap_or(p.local);
+                            let inputs = if m.supported_inputs.is_empty() {
+                                monitor::input_choices(&[], &[])
+                            } else {
+                                m.supported_inputs.clone()
+                            };
+                            if ui
+                                .button(tr("Test inputs"))
+                                .on_hover_text(tr(
+                                    "Tries every input for a few seconds and comes back. If an input \
+                                     shows another computer, this PC may lose the monitor until you \
+                                     switch it back from there or with the monitor's button.",
+                                ))
+                                .clicked()
+                            {
+                                self.tested.remove(&m.id);
+                                let _ = self.mon_tx.send(Cmd::TestInputs { id: m.id.clone(), inputs, back });
+                            }
                         });
+                        if let Some(results) = self.tested.get(&m.id) {
+                            for (v, r) in results {
+                                ui.weak(format!("{}: {r}", monitor::input_name(*v)));
+                            }
+                        }
                         if let Some(text) = self.caps.get(&m.id) {
                             ui.collapsing(tr("Capabilities"), |ui| {
                                 ui.monospace(text);
@@ -624,6 +868,15 @@ impl App {
             ));
         });
 
+        if let Some(i) = scene_idx {
+            for (id, on) in scene_toggles {
+                let mons = &mut self.cfg.scenes[i].monitors;
+                mons.retain(|m| *m != id);
+                if on {
+                    mons.push(id);
+                }
+            }
+        }
         if let Some(id) = forget {
             self.cfg.profiles.remove(&id);
             self.cfg.monitor_order.retain(|x| x != &id);
@@ -636,6 +889,89 @@ impl App {
         if changed {
             self.save();
         }
+    }
+
+    /// Brightness and contrast presets on every monitor that has one saved.
+    fn apply_preset(&mut self, night: bool) {
+        for (id, p) in &self.cfg.profiles {
+            let Some((b, c)) = (if night { p.night } else { p.day }) else {
+                continue;
+            };
+            for (code, value) in [(monitor::BRIGHTNESS, b), (monitor::CONTRAST, c)] {
+                self.vcp.insert((id.clone(), code), value);
+                let _ = self.mon_tx.send(Cmd::SetVcp {
+                    id: id.clone(),
+                    code,
+                    value,
+                });
+            }
+        }
+        self.push_log(if night {
+            "Night preset applied".into()
+        } else {
+            "Day preset applied".into()
+        });
+    }
+
+    /// Picks which monitors follow the keyboard. Returns true when changed.
+    fn scenes_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr("Monitors that follow:"));
+            let current = if self.cfg.active_scene.is_empty() {
+                tr("Each monitor's own setting").to_string()
+            } else {
+                self.cfg.active_scene.clone()
+            };
+            egui::ComboBox::from_id_salt("scene")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    changed |= ui
+                        .selectable_value(
+                            &mut self.cfg.active_scene,
+                            String::new(),
+                            tr("Each monitor's own setting"),
+                        )
+                        .changed();
+                    for sc in &self.cfg.scenes {
+                        changed |= ui
+                            .selectable_value(&mut self.cfg.active_scene, sc.name.clone(), &sc.name)
+                            .changed();
+                    }
+                });
+            ui.add(
+                egui::TextEdit::singleline(&mut self.new_scene)
+                    .hint_text(tr("e.g. AOC only"))
+                    .desired_width(120.0),
+            );
+            let name = self.new_scene.trim().to_string();
+            let ok = !name.is_empty() && !self.cfg.scenes.iter().any(|s| s.name == name);
+            if ui
+                .add_enabled(ok, egui::Button::new(tr("Save as scene")))
+                .on_hover_text(tr("Saves the monitors ticked now under this name."))
+                .clicked()
+            {
+                let monitors = self
+                    .cfg
+                    .switch_plan()
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .collect();
+                self.cfg.scenes.push(crate::config::Scene {
+                    name: name.clone(),
+                    monitors,
+                });
+                self.cfg.active_scene = name;
+                self.new_scene.clear();
+                changed = true;
+            }
+            if !self.cfg.active_scene.is_empty() && ui.button(tr("Delete scene")).clicked() {
+                let name = std::mem::take(&mut self.cfg.active_scene);
+                self.cfg.scenes.retain(|s| s.name != name);
+                changed = true;
+            }
+        });
+        changed
     }
 
     fn updates_ui(&mut self, ui: &mut egui::Ui) {

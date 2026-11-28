@@ -15,6 +15,8 @@ use crate::protocol::Plan;
 
 /// MCCS VCP feature code for "input source".
 pub const INPUT_SOURCE: u8 = 0x60;
+pub const BRIGHTNESS: u8 = 0x10;
+pub const CONTRAST: u8 = 0x12;
 
 #[derive(Debug, Clone)]
 pub struct MonitorInfo {
@@ -24,6 +26,9 @@ pub struct MonitorInfo {
     pub current_input: Option<u16>,
     /// Input values listed in the capabilities string, if any.
     pub supported_inputs: Vec<u16>,
+    /// (current, maximum), when the monitor reports them.
+    pub brightness: Option<(u16, u16)>,
+    pub contrast: Option<(u16, u16)>,
 }
 
 #[derive(Debug)]
@@ -41,12 +46,34 @@ pub enum Cmd {
     Apply {
         plan: Plan,
         quiet: bool,
+        /// Check afterwards and retry monitors that did not switch.
+        repair: bool,
+    },
+    /// Set a VCP feature (brightness, contrast). Quick repeats are merged.
+    SetVcp {
+        id: String,
+        code: u8,
+        value: u16,
+    },
+    /// Try each input and report which show a picture, then go back.
+    TestInputs {
+        id: String,
+        inputs: Vec<u16>,
+        back: u16,
     },
 }
 
 pub enum Event {
     Monitors(Vec<MonitorInfo>),
-    Capabilities { id: String, text: String },
+    Capabilities {
+        id: String,
+        text: String,
+    },
+    /// Results of `TestInputs`: (input, what happened).
+    Tested {
+        id: String,
+        results: Vec<(u16, String)>,
+    },
     Info(String),
     Error(String),
 }
@@ -54,7 +81,8 @@ pub enum Event {
 pub fn spawn_worker(ctx: egui::Context) -> (Sender<Cmd>, Receiver<Event>) {
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
     let (ev_tx, ev_rx) = mpsc::channel::<Event>();
-    thread::spawn(move || worker(cmd_rx, ev_tx, ctx));
+    let self_tx = cmd_tx.clone();
+    thread::spawn(move || worker(cmd_rx, self_tx, ev_tx, ctx));
     (cmd_tx, ev_rx)
 }
 
@@ -163,17 +191,81 @@ fn enumerate(ev: &dyn Fn(Event), previous: &[String]) -> Vec<Known> {
 }
 
 fn describe(k: &mut Known) -> MonitorInfo {
-    let current_input = k
-        .display
-        .handle
-        .get_vcp_feature(INPUT_SOURCE)
-        .ok()
-        .map(|v| v.value());
+    let current_input = read(k, INPUT_SOURCE).map(|(v, _)| v);
+    // Only ask for what the monitor says it supports; some hang on others.
+    let has = |code: &str| k.caps.as_deref().is_none_or(|c| caps_has_vcp(c, code));
+    let (has_b, has_c) = (has("10"), has("12"));
     MonitorInfo {
         id: k.key.clone(),
         name: k.name.clone(),
         current_input,
         supported_inputs: k.caps.as_deref().map(caps_inputs).unwrap_or_default(),
+        brightness: if has_b { read(k, BRIGHTNESS) } else { None },
+        contrast: if has_c { read(k, CONTRAST) } else { None },
+    }
+}
+
+/// (current, maximum) of a VCP feature.
+fn read(k: &mut Known, code: u8) -> Option<(u16, u16)> {
+    k.display
+        .handle
+        .get_vcp_feature(code)
+        .ok()
+        .map(|v| (v.value(), v.maximum()))
+}
+
+/// Does the capabilities string list this VCP code (two hex digits)?
+pub fn caps_has_vcp(caps: &str, code: &str) -> bool {
+    let Some(vcp) = caps.find("vcp(") else {
+        return false;
+    };
+    let mut depth = 0usize;
+    let mut token = String::new();
+    for c in caps[vcp + 4..].chars() {
+        match c {
+            '(' => {
+                if depth == 0 && token.eq_ignore_ascii_case(code) {
+                    return true;
+                }
+                token.clear();
+                depth += 1;
+            }
+            ')' => {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+                token.clear();
+            }
+            ' ' => {
+                if depth == 0 && token.eq_ignore_ascii_case(code) {
+                    return true;
+                }
+                token.clear();
+            }
+            c if depth == 0 => token.push(c),
+            _ => {}
+        }
+    }
+    depth == 0 && token.eq_ignore_ascii_case(code)
+}
+
+/// What a monitor did when given an input it was not on.
+fn test_one(displays: &mut Vec<Known>, send: &dyn Fn(Event), id: &str, input: u16) -> String {
+    if let Err(e) = set_input(displays, send, id, id, input) {
+        return format!("not accepted: {e}");
+    }
+    // Monitors look for a signal for a few seconds before giving up.
+    thread::sleep(Duration::from_secs(5));
+    let previous: Vec<String> = displays.iter().map(|k| k.key.clone()).collect();
+    *displays = enumerate(send, &previous);
+    match displays.iter_mut().find(|k| k.key == id) {
+        None => "picture (another computer is on it: the monitor left this one)".into(),
+        Some(k) => match read(k, INPUT_SOURCE) {
+            Some((v, _)) if v == input => "picture".into(),
+            Some((v, _)) => format!("no signal (went back to {})", input_name(v)),
+            None => "no answer".into(),
+        },
     }
 }
 
@@ -222,7 +314,7 @@ fn set_input(
     }
 }
 
-fn worker(cmd_rx: Receiver<Cmd>, ev_tx: Sender<Event>, ctx: egui::Context) {
+fn worker(cmd_rx: Receiver<Cmd>, self_tx: Sender<Cmd>, ev_tx: Sender<Event>, ctx: egui::Context) {
     let mut displays: Vec<Known> = Vec::new();
     let send = |e: Event| {
         let _ = ev_tx.send(e);
@@ -252,7 +344,75 @@ fn worker(cmd_rx: Receiver<Cmd>, ev_tx: Sender<Event>, ctx: egui::Context) {
                 thread::sleep(Duration::from_secs(3));
                 refresh(&mut displays);
             }
-            Cmd::Apply { plan, quiet } => {
+            Cmd::SetVcp {
+                mut id,
+                mut code,
+                mut value,
+            } => {
+                // A slider being dragged sends many values: only the last counts.
+                let mut later = Vec::new();
+                while let Ok(next) = cmd_rx.try_recv() {
+                    match next {
+                        Cmd::SetVcp {
+                            id: i,
+                            code: c,
+                            value: v,
+                        } if i == id && c == code => value = v,
+                        Cmd::SetVcp {
+                            id: i,
+                            code: c,
+                            value: v,
+                        } => {
+                            if let Some(k) = displays.iter_mut().find(|k| k.key == id) {
+                                let _ = k.display.handle.set_vcp_feature(code, value);
+                            }
+                            (id, code, value) = (i, c, v);
+                        }
+                        other => later.push(other),
+                    }
+                }
+                if let Some(k) = displays.iter_mut().find(|k| k.key == id) {
+                    if let Err(e) = k.display.handle.set_vcp_feature(code, value) {
+                        send(Event::Error(format!(
+                            "{}: could not set 0x{code:02X}: {e}",
+                            k.name
+                        )));
+                    }
+                }
+                // Anything else that was queued runs after.
+                for c in later {
+                    let _ = self_tx.send(c);
+                }
+            }
+            Cmd::TestInputs { id, inputs, back } => {
+                send(Event::Info(format!(
+                    "{id}: testing {} input(s), about {} seconds",
+                    inputs.len(),
+                    inputs.len() * 7
+                )));
+                let mut results = Vec::new();
+                for input in inputs.into_iter().filter(|v| *v != back) {
+                    let r = test_one(&mut displays, &send, &id, input);
+                    results.push((input, r));
+                    if set_input(&mut displays, &send, &id, &id, back).is_err() {
+                        results.push((
+                            back,
+                            "could not switch back: use the monitor's button or the other \
+                             computer"
+                                .into(),
+                        ));
+                        break;
+                    }
+                    thread::sleep(Duration::from_secs(2));
+                }
+                send(Event::Tested { id, results });
+                refresh(&mut displays);
+            }
+            Cmd::Apply {
+                plan,
+                quiet,
+                repair,
+            } => {
                 if displays.is_empty() {
                     displays = enumerate(&send, &[]);
                 }
@@ -279,6 +439,9 @@ fn worker(cmd_rx: Receiver<Cmd>, ev_tx: Sender<Event>, ctx: egui::Context) {
                 if !quiet && !plan.is_empty() {
                     thread::sleep(Duration::from_secs(3));
                     refresh(&mut displays);
+                    if repair {
+                        repair_plan(&mut displays, &send, &plan);
+                    }
                 }
             }
             Cmd::ReadCapabilities { id } => match displays.iter_mut().find(|k| k.key == id) {
@@ -295,6 +458,31 @@ fn worker(cmd_rx: Receiver<Cmd>, ev_tx: Sender<Event>, ctx: egui::Context) {
                 },
                 None => send(Event::Error(vanished(&id))),
             },
+        }
+    }
+}
+
+/// Monitors that are still here but not on the input asked for get one more
+/// try. (A monitor that left Windows is showing another computer: fine.)
+fn repair_plan(displays: &mut Vec<Known>, send: &dyn Fn(Event), plan: &Plan) {
+    let missed: Vec<(String, u16)> = plan
+        .iter()
+        .filter(|(id, v)| {
+            displays
+                .iter_mut()
+                .find(|k| &k.key == id)
+                .and_then(|k| read(k, INPUT_SOURCE))
+                .is_some_and(|(cur, _)| cur != *v)
+        })
+        .cloned()
+        .collect();
+    for (id, v) in missed {
+        match set_input(displays, send, &id, &id, v) {
+            Ok(()) => send(Event::Info(format!(
+                "{id}: had not switched, tried again ({})",
+                input_name(v)
+            ))),
+            Err(e) => send(Event::Error(e)),
         }
     }
 }
@@ -353,6 +541,18 @@ mod tests {
         );
         assert!(is_unidentified("Generic PnP Monitor #2"));
         assert!(!is_unidentified("E24-29"));
+    }
+
+    #[test]
+    fn vcp_codes_from_capabilities() {
+        assert!(caps_has_vcp(CAPS, "10"));
+        assert!(caps_has_vcp(CAPS, "12"));
+        assert!(caps_has_vcp(CAPS, "60"));
+        assert!(caps_has_vcp(CAPS, "FF"));
+        assert!(caps_has_vcp(CAPS, "05"));
+        // 0B only appears inside 14(...)'s value list.
+        assert!(!caps_has_vcp(CAPS, "0B"));
+        assert!(!caps_has_vcp("(vcp(60(0F)))", "10"));
     }
 
     #[test]

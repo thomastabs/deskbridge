@@ -23,6 +23,8 @@ impl Capture {
 
     pub fn restore_cursor(&self) {}
 
+    pub fn set_edges_paused(&self, _paused: bool) {}
+
     pub fn unpark(&self) {}
 }
 
