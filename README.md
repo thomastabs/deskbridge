@@ -5,7 +5,46 @@ one or more laptops, written in Rust with an [egui](https://github.com/emilk/egu
 
 Press one hotkey (or push the mouse off a screen edge) and the keyboard, the
 mouse **and** the monitors all follow you to the other computer, with no cables
-to swap. Windows stay where they were, and copied text and files come along.
+to swap. Windows stay where they were, copied text comes along, and files can
+be sent from the app.
+
+![The Machines tab: this PC, a connected laptop and the layout editor](docs/images/machines.png)
+
+## How it works
+
+```mermaid
+flowchart LR
+    KB[Keyboard and mouse] --> PC
+    subgraph PC[PC with the keyboard]
+        H[Hooks catch input<br/>and the hotkey]
+    end
+    PC -- "encrypted link (TLS 1.3)<br/>keys, mouse, clipboard text, files" --> L1[Laptop]
+    PC -- "encrypted link" --> L2[Another laptop]
+    PC -. "DDC/CI: switch input" .-> M1[(AOC monitor)]
+    L1 -. "DDC/CI: switch back" .-> M1
+    PC -. "DDC/CI" .-> M2[(Lenovo monitor)]
+```
+
+The PC keeps a link to every machine and the table of which monitor input
+each one is plugged into. Whichever computer is on screen at that moment
+switches the monitors, because a monitor usually only listens to the computer
+it is showing.
+
+## Screenshots
+
+| Monitors | Files |
+|---|---|
+| ![Monitors tab with inputs per machine, brightness and scenes](docs/images/monitors.png) | ![Files tab with a finished and a running transfer](docs/images/files.png) |
+| **Settings** | **Help (built in, searchable)** |
+| ![Settings tab](docs/images/settings.png) | ![Help tab](docs/images/help.png) |
+
+The interface is also in Portuguese:
+
+![Machines tab in Portuguese](docs/images/machines-pt.png)
+
+These pictures use sample data. To make them again on Linux:
+`DESKBRIDGE_SHOWCASE=docs/images cargo run` (it needs a display, for example
+`xvfb-run`).
 
 ## Status
 
@@ -19,8 +58,8 @@ ThinkVision E24-29, and the link between a PC and a laptop works.
 | List DDC/CI monitors, read and switch their input (VCP `0x60`) | Implemented, confirmed on real monitors |
 | Per-monitor input profiles, capabilities string viewer | Implemented |
 | Encrypted link: TLS 1.3, mutual auth, pinned fingerprints | Implemented, tested over loopback |
-| Keyboard and mouse forwarding (low-level hooks + `SendInput`) | Implemented, untested between two machines |
-| Toggle hotkey (Scroll Lock) with a fail-safe | Implemented |
+| Keyboard and mouse forwarding (low-level hooks + `SendInput`) | Implemented, works between a PC and a laptop |
+| Switch hotkey (Scroll Lock by default) with a fail-safe | Implemented |
 | Screen-edge switching (optional) | Implemented, off by default |
 | Monitors switch automatically with keyboard and mouse | Implemented |
 | Clipboard text sync on switch | Implemented |
