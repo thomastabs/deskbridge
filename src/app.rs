@@ -6,6 +6,7 @@ mod help;
 mod layout;
 mod machines;
 mod settings;
+mod showcase;
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -67,6 +68,8 @@ pub struct App {
     tested: HashMap<String, Vec<(u16, String)>>,
     /// "Send to" entries last written, to avoid rewriting them on every save.
     send_to_written: Option<Vec<(String, String)>>,
+    /// README screenshot mode (sample data, nothing saved).
+    showcase: Option<showcase::Showcase>,
     /// Name typed for a new monitor scene.
     new_scene: String,
     /// Files received since the Files tab was last opened.
@@ -173,6 +176,11 @@ fn window_handle(cc: &eframe::CreationContext<'_>) -> isize {
         Ok(RawWindowHandle::Win32(w)) => w.hwnd.get(),
         _ => 0,
     }
+}
+
+/// Screenshot mode: a fixed window size so the images line up.
+fn ctx_size(ctx: &egui::Context) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(860.0, 640.0)));
 }
 
 pub(crate) fn dot(ui: &mut egui::Ui, color: egui::Color32) {
@@ -326,6 +334,7 @@ impl App {
             vcp: HashMap::new(),
             tested: HashMap::new(),
             new_scene: String::new(),
+            showcase: showcase::Showcase::from_env(),
             send_to_written: None,
             unseen_files: 0,
             file_target: None,
@@ -354,6 +363,11 @@ impl App {
         // First run (nothing configured yet): open on the guide.
         if app.cfg.profiles.is_empty() && app.cfg.machines.is_empty() {
             app.tab = Tab::Help;
+        }
+        if app.showcase.is_some() {
+            app.load_showcase_data();
+            ctx_size(&cc.egui_ctx);
+            return app;
         }
         app.sync_discovery();
         app.sync_send_to();
@@ -410,6 +424,9 @@ impl App {
     }
 
     fn save(&mut self) {
+        if self.showcase.is_some() {
+            return;
+        }
         self.apply();
         if let Ok(mut b) = self.menu_base.lock() {
             *b = MenuBase::of(&self.cfg);
@@ -469,6 +486,9 @@ impl App {
 
     fn poll(&mut self) {
         while let Ok(ev) = self.mon_rx.try_recv() {
+            if self.showcase.is_some() {
+                continue;
+            }
             match ev {
                 Event::Monitors(m) => {
                     self.push_log(format!("Found {} monitor(s)", m.len()));
@@ -1141,6 +1161,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
+        self.run_showcase(ctx);
         self.handle_drops(ctx);
 
         // The close button hides the window; the app keeps running in the tray.
