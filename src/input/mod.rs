@@ -11,12 +11,12 @@ pub mod geometry;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use self::windows::{virtual_screen, warp_cursor, Capture, Injector};
+pub use self::windows::{lock_workstation, virtual_screen, warp_cursor, Capture, Injector};
 
 #[cfg(not(windows))]
 mod unsupported;
 #[cfg(not(windows))]
-pub use self::unsupported::{virtual_screen, warp_cursor, Capture, Injector};
+pub use self::unsupported::{lock_workstation, virtual_screen, warp_cursor, Capture, Injector};
 
 use crate::protocol::Message;
 

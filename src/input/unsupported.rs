@@ -44,3 +44,7 @@ pub fn virtual_screen() -> Rect {
 }
 
 pub fn warp_cursor(_x: i32, _y: i32) {}
+
+pub fn lock_workstation() -> anyhow::Result<()> {
+    anyhow::bail!("locking the screen is only implemented on Windows")
+}

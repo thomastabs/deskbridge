@@ -14,7 +14,7 @@ use crate::identity::Identity;
 use crate::input::{self, Capture, CaptureEvent, Injector};
 use crate::link::{Link, LinkEvent, LinkParams, LinkStatus};
 use crate::monitor;
-use crate::protocol::{Edge, Message, MAX_CLIPBOARD_BYTES};
+use crate::protocol::{Edge, Message, RemoteCommand, MAX_CLIPBOARD_BYTES};
 
 /// Commands from the GUI.
 pub enum CoreCmd {
@@ -24,6 +24,8 @@ pub enum CoreCmd {
     Stop,
     /// Host: hand keyboard and mouse to the other machine, or take them back.
     Toggle,
+    /// Ask the connected machine to do something.
+    Remote(RemoteCommand),
 }
 
 /// What the controller reports to the GUI.
@@ -127,6 +129,14 @@ impl Controller {
                     self.log("switching is done from the host (the machine with the keyboard)")
                 }
             },
+            CoreCmd::Remote(cmd) => {
+                if self.connected {
+                    self.send(Message::Command(cmd));
+                    self.log(format!("asked the other machine to {}", describe(cmd)));
+                } else {
+                    self.log("not connected to the other machine");
+                }
+            }
         }
     }
 
@@ -332,6 +342,16 @@ impl Controller {
     // ------------------------------------------------------------ both sides
 
     fn on_message(&mut self, msg: Message) {
+        if let Message::Command(cmd) = msg {
+            self.log(format!("the other machine asked to {}", describe(cmd)));
+            let result = match cmd {
+                RemoteCommand::Lock => input::lock_workstation(),
+            };
+            if let Err(e) = result {
+                self.log(format!("could not {}: {e:#}", describe(cmd)));
+            }
+            return;
+        }
         match self.cfg.role {
             Role::Host => match msg {
                 Message::Leave { pos } => {
@@ -401,6 +421,12 @@ impl Controller {
         if let Err(e) = result {
             self.log(format!("clipboard update failed: {e}"));
         }
+    }
+}
+
+fn describe(cmd: RemoteCommand) -> &'static str {
+    match cmd {
+        RemoteCommand::Lock => "lock the screen",
     }
 }
 

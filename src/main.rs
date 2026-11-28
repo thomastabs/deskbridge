@@ -7,6 +7,7 @@
 mod app;
 mod config;
 mod core;
+mod discovery;
 mod identity;
 mod input;
 mod link;
@@ -15,15 +16,18 @@ mod protocol;
 mod tls;
 mod tray;
 mod updater;
+mod wol;
 
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     // `--background` starts hidden in the tray (used when starting with Windows).
     let background = std::env::args().any(|a| a == "--background");
-    if std::env::args().any(|a| a == "--after-update") {
-        // Give the previous version a moment to exit and free the port and hooks.
-        std::thread::sleep(std::time::Duration::from_millis(1500));
+    let after_update = std::env::args().any(|a| a == "--after-update");
+    // One copy per user: a second launch just brings the running one forward.
+    // After an update, wait for the previous version to exit first.
+    if !tray::single_instance(after_update) {
+        return Ok(());
     }
     updater::cleanup_old();
     let options = eframe::NativeOptions {

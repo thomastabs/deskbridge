@@ -45,6 +45,32 @@ impl Default for InputProfile {
     }
 }
 
+/// A saved machine on the Machines tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Machine {
+    pub name: String,
+    /// IP address or host name (used when this machine is the host).
+    pub address: String,
+    pub port: u16,
+    /// Its certificate fingerprint; this is what the link trusts.
+    pub fingerprint: String,
+    /// Optional, for Wake-on-LAN.
+    pub mac: String,
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            address: String::new(),
+            port: 45454,
+            fingerprint: String::new(),
+            mac: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -75,6 +101,11 @@ pub struct Config {
     /// Monitor ids in the order the user arranged them. Monitors switch in
     /// this order, and the Monitors tab lists them this way.
     pub monitor_order: Vec<String>,
+    /// Machines saved on the Machines tab. The one whose fingerprint equals
+    /// `peer_fingerprint` is the one the link uses.
+    pub machines: Vec<Machine>,
+    /// Announce this machine on the local network and list the others.
+    pub discovery: bool,
 }
 
 impl Default for Config {
@@ -93,6 +124,8 @@ impl Default for Config {
             auto_install_updates: false,
             profiles: HashMap::new(),
             monitor_order: Vec::new(),
+            machines: Vec::new(),
+            discovery: true,
         }
     }
 }
@@ -120,7 +153,7 @@ impl Config {
         ids.extend(rest);
         ids.into_iter()
             .filter_map(|id| self.profiles.get(id).map(|p| (id.clone(), p.clone())))
-            .filter(|(_, p)| p.enabled)
+            .filter(|(id, p)| p.enabled && !crate::monitor::is_unidentified(id))
             .collect()
     }
 
@@ -147,11 +180,51 @@ impl Config {
 
     pub fn load() -> Self {
         // Fall back to the working directory, where version 0.1 kept it.
-        [Self::path(), PathBuf::from("deskbridge.json")]
+        let mut cfg: Config = [Self::path(), PathBuf::from("deskbridge.json")]
             .iter()
             .find_map(|p| fs::read_to_string(p).ok())
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        cfg.migrate();
+        cfg
+    }
+
+    /// Brings older configs up to date: the single paired peer of 0.2
+    /// becomes the first saved machine, and unidentified monitors go away.
+    pub fn migrate(&mut self) {
+        if self.machines.is_empty() && !self.peer_fingerprint.trim().is_empty() {
+            self.machines.push(Machine {
+                name: "Paired machine".into(),
+                address: self.peer_addr.clone(),
+                port: self.port,
+                fingerprint: identity::normalize(&self.peer_fingerprint),
+                mac: String::new(),
+            });
+        }
+        self.profiles
+            .retain(|k, _| !crate::monitor::is_unidentified(k));
+        self.monitor_order
+            .retain(|k| !crate::monitor::is_unidentified(k));
+    }
+
+    /// The saved machine the link is set to, if any.
+    pub fn active_machine(&self) -> Option<usize> {
+        let fp = identity::normalize(&self.peer_fingerprint);
+        if fp.is_empty() {
+            return None;
+        }
+        self.machines
+            .iter()
+            .position(|m| identity::normalize(&m.fingerprint) == fp)
+    }
+
+    /// Makes a saved machine the one the link uses.
+    pub fn use_machine(&mut self, index: usize) {
+        if let Some(m) = self.machines.get(index) {
+            self.peer_fingerprint = identity::normalize(&m.fingerprint);
+            self.peer_addr = m.address.clone();
+            self.port = m.port;
+        }
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
@@ -178,6 +251,43 @@ mod tests {
         assert!(cfg.switch_monitors);
         assert_eq!(cfg.edge, Edge::None);
         assert!(cfg.profiles["m1"].enabled, "old profiles stay switched");
+    }
+
+    #[test]
+    fn migration_turns_the_old_peer_into_a_machine() {
+        let mut cfg = Config {
+            peer_addr: "192.168.1.50".into(),
+            peer_fingerprint: "ab:cd".into(),
+            ..Default::default()
+        };
+        cfg.profiles
+            .insert("Generic PnP Monitor".into(), InputProfile::default());
+        cfg.profiles
+            .insert("24G4ZR".into(), InputProfile::default());
+        cfg.migrate();
+        assert_eq!(cfg.machines.len(), 1);
+        assert_eq!(cfg.machines[0].address, "192.168.1.50");
+        assert_eq!(cfg.active_machine(), Some(0));
+        assert!(!cfg.profiles.contains_key("Generic PnP Monitor"));
+        assert!(cfg.profiles.contains_key("24G4ZR"));
+        cfg.migrate();
+        assert_eq!(cfg.machines.len(), 1, "migration runs once");
+    }
+
+    #[test]
+    fn using_a_machine_sets_the_link_target() {
+        let mut cfg = Config::default();
+        cfg.machines.push(Machine {
+            name: "Laptop".into(),
+            address: "10.0.0.7".into(),
+            port: 50000,
+            fingerprint: "11:22".into(),
+            mac: String::new(),
+        });
+        cfg.use_machine(0);
+        assert_eq!(cfg.peer_addr, "10.0.0.7");
+        assert_eq!(cfg.port, 50000);
+        assert_eq!(cfg.active_machine(), Some(0));
     }
 
     #[test]

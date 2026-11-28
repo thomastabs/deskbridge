@@ -11,12 +11,16 @@ use std::sync::mpsc::{self, Receiver, Sender};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use self::windows::{autostart_enabled, hide_window, set_autostart, show_window, spawn};
+pub use self::windows::{
+    autostart_enabled, hide_window, set_autostart, show_window, single_instance, spawn,
+};
 
 #[cfg(not(windows))]
 mod unsupported;
 #[cfg(not(windows))]
-pub use self::unsupported::{autostart_enabled, hide_window, set_autostart, show_window, spawn};
+pub use self::unsupported::{
+    autostart_enabled, hide_window, set_autostart, show_window, single_instance, spawn,
+};
 
 /// What the icon shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

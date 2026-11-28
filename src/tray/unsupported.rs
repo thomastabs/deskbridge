@@ -23,3 +23,7 @@ pub fn autostart_enabled() -> bool {
 pub fn set_autostart(_enabled: bool) -> anyhow::Result<()> {
     anyhow::bail!("start with the system is only implemented on Windows")
 }
+
+pub fn single_instance(_wait: bool) -> bool {
+    true
+}

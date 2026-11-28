@@ -56,12 +56,24 @@ impl Edge {
     }
 }
 
+/// Actions one machine can ask the other to perform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteCommand {
+    /// Lock the screen (Windows: Win+L).
+    Lock,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Message {
     Hello {
         version: u16,
         name: String,
+        /// The app's own version, e.g. "0.3.0" (absent from 0.2.x peers).
+        #[serde(default)]
+        app_version: String,
     },
+    /// Ask the peer to do something on its machine.
+    Command(RemoteCommand),
     /// Scan codes, not virtual keys, so keyboard layouts can differ per machine.
     KeyEvent {
         scancode: u16,
@@ -137,7 +149,9 @@ mod tests {
             Message::Hello {
                 version: PROTOCOL_VERSION,
                 name: "pc".into(),
+                app_version: "0.3.0".into(),
             },
+            Message::Command(RemoteCommand::Lock),
             Message::KeyEvent {
                 scancode: 0x1E,
                 extended: false,
@@ -165,6 +179,20 @@ mod tests {
             assert!(line.ends_with('\n'));
             assert_eq!(line.matches('\n').count(), 1, "one line per message");
             assert_eq!(decode(&line).unwrap(), msg);
+        }
+    }
+
+    #[test]
+    fn hello_from_older_versions_still_decodes() {
+        let old = r#"{"Hello":{"version":2,"name":"laptop"}}"#;
+        match decode(old).unwrap() {
+            Message::Hello {
+                name, app_version, ..
+            } => {
+                assert_eq!(name, "laptop");
+                assert!(app_version.is_empty());
+            }
+            other => panic!("unexpected {other:?}"),
         }
     }
 
