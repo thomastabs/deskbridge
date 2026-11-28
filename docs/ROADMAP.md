@@ -35,23 +35,34 @@
 - [x] Self-updater from GitHub Releases
 - [x] Machines tab: saved PCs, live status via LAN discovery, one-click pairing,
       remote lock, Wake-on-LAN
-- [ ] Several clients at once (hotkey or edge picks which PC gets the keyboard)
-- [ ] Configurable hotkey
-- [ ] Machine and monitor layout editor in the GUI
-- [ ] Optional elevated mode or service for UAC prompts and the lock screen
-- [ ] Signed release builds or an installer
+- [x] Several machines at once (hotkey, per-machine shortcut or edge picks one)
+- [x] Configurable hotkey, plus a shortcut per machine
+- [x] Layout editor: drag machines to the side of the screens they sit on
+- [x] Elevated mode (restart as administrator, elevated start at sign-in) for
+      administrator windows
+- [ ] SYSTEM service for UAC prompts, Ctrl+Alt+Del and the lock screen
+- [ ] Signed release builds
 
 ## Milestone 5: documentation and installation
 
 - [x] Installs as a Windows app (Start menu, Search, Settings > Apps, icon)
 - [x] In-app Help tab, rendered from `docs/HELP.md`, with search
+- [x] Log file with rotation, for bug reports
+- [x] Portuguese interface and guide (`docs/HELP.pt.md`)
+
+## Milestone 6: desk comfort (0.5)
+
+- [x] Window positions saved before monitors switch away, restored on return
+- [x] File transfer: send files and folders, drop on the window, copy files and
+      paste on the other machine
+- [ ] Drag a file across the screen edge straight onto the other desktop
 
 ## Open questions
 
 - Do both monitors accept DDC commands while showing the other input? If yes,
   the host alone can switch them both ways (DeskBridge already tries this as a
   fallback).
-- Does Windows rearrange windows when a monitor switches away? If so, look at
-  keeping the signal alive or restoring window positions.
+- Does Windows rearrange windows when a monitor switches away? Yes: 0.5
+  restores positions. Keeping the signal alive (a dummy plug) would avoid it.
 - Is JSON fast enough for mouse movement at high polling rates, or is a binary
   format needed?

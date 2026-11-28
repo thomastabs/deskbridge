@@ -34,96 +34,122 @@ The downloaded exe can then be deleted. Uninstalling (from Settings > Apps or
 **Updates > Installation**) removes the app, shortcuts and start-up entry but
 keeps your settings and pairing.
 
-## 1. Monitor input codes (on each machine)
+## 1. Roles
+
+In **Settings** on the PC with the keyboard and mouse plugged in, choose **the
+PC with the keyboard and mouse**. On every laptop, choose **driven by another
+PC**. Allow DeskBridge through Windows Firewall when asked (Private networks;
+TCP 45454 for the link, UDP 45455 for discovery).
+
+## 2. Pair the machines
+
+Open the **Machines** tab everywhere. Machines on the same network list each
+other under **Found on your network**. Check that the fingerprint shown
+matches the one on the other machine's "This PC" card, then press **Add** on
+both sides. The PC needs every laptop; each laptop needs the PC.
+
+For machines on another subnet, use **Add a machine by hand** with the address
+and the fingerprint (copy it from the other machine's This PC card).
+
+A machine only accepts connections from fingerprints you added. To re-pair
+(for example after reinstalling), delete `%APPDATA%\DeskBridge\identity-*.der`
+and add the machines again.
+
+## 3. Monitor inputs (on the PC)
 
 1. Open the **Monitors** tab and press **Refresh**.
 2. Press **Read capabilities** and open the **Capabilities** section. Find
    `60(` inside `vcp(...)`. The hex values listed there are the inputs the
    monitor accepts, for example `60(0F 11 12)`.
-3. With the monitor showing **this** computer, note "Current input". That is
-   this machine's input value.
-4. Set "This machine input" to it and "Other machine input" to the input the
-   other computer is plugged into. Typical values: `0x0F` DP 1, `0x10` DP 2,
-   `0x11` HDMI 1, `0x12` HDMI 2.
-5. Try **→ other machine** and **→ this machine** to confirm, then press
-   **Save config**.
+3. **This machine is on**: the input the PC uses (the one showing now).
+4. **<laptop> is on**: the input each laptop is plugged into, or **Not
+   connected** if it is not plugged into this monitor. Typical values: `0x0F`
+   DP 1, `0x10` DP 2, `0x11` HDMI 1, `0x12` HDMI 2.
+5. **Show** next to each tries it. Settings save on their own.
+
+The PC sends these plans to the laptops, so the laptops' Monitors tab needs no
+setup. Monitor keys are model names, the same on every machine.
 
 ### Choosing, naming and ordering monitors
 
-- **Switch with keyboard & mouse**: tick only the monitors the other machine is
-  plugged into. With the laptop on the AOC alone, untick the Lenovo and it stays
-  on the PC.
+- **Switch with keyboard & mouse**: untick monitors that should never move.
 - **Name**: an optional label shown instead of the model.
 - **Move up / Move down**: the order of the list, which is also the order the
   monitors switch in.
-- **Switch ticked monitors to other machine / this machine** tries the whole
-  set at once, exactly as a keyboard-and-mouse switch would.
+- **Show this PC on all** / **Show <laptop> on all** switch only the monitors.
 
-Each machine stores values from its own point of view, so the laptop's "this
-machine" value is the PC's "other machine" value.
+## 4. Connect
 
-## 2. Pair the machines
+With **Start the link when DeskBridge opens** on (the default), the link starts
+by itself once a machine is added. Otherwise press **Start** in Settings. The
+status dots turn green when connected. On the PC, **Connect whenever the link
+runs** (Machines, Edit) decides which machines it connects to.
 
-The easy way: open the **Machines** tab on both PCs. With both running on the
-same network, each lists the other under **Found on your network**. Check that
-the fingerprint shown matches the one on the other PC's "This PC" card, then
-press **Add** on both. (Allow DeskBridge through Windows Firewall when asked;
-discovery uses UDP port 45455.)
+## 5. Switch
 
-By hand, from the **Link** tab:
-
-1. Each machine shows **This machine's fingerprint**. Press **Copy** and get it
-   to the other machine (a chat message to yourself works).
-2. Paste it into **Other machine's fingerprint** on the other side.
-3. Press **Save config**.
-
-A machine only accepts a connection from the certificate whose fingerprint you
-pasted. To re-pair (for example after reinstalling), delete
-`%APPDATA%\DeskBridge\identity-*.der` and exchange fingerprints again.
-
-## 3. Connect
-
-- **Laptop (receives input):** role **Client**, then **Start**. It waits on
-  port 45454. Allow it through Windows Firewall when asked (Private networks).
-- **PC (keyboard and mouse plugged in):** role **Host**, enter the laptop's IP
-  address (`ipconfig` on the laptop shows it), then **Start**.
-
-The status dot turns green on both when they are connected.
-
-## 4. Switch
-
-- Press **Scroll Lock** on the PC to send keyboard and mouse to the laptop.
-  Press it again to take them back. The **Switch to other machine** button on
-  the Link tab does the same.
-- With **Switch monitor inputs** on, the monitors follow automatically.
-- With **Sync clipboard** on, copied text goes along on every switch.
-- **Screen-edge switching** (Host only): set the edge where the laptop "sits".
-  Pushing the cursor off that edge switches to the laptop, and pushing it off
-  the opposite edge on the laptop switches back. It is off by default, because
-  with shared monitors it is easy to trigger by accident.
+- Press **Scroll Lock** on the PC: keyboard and mouse go to the first connected
+  machine. Press it again for the next, and after the last one they come back.
+  Change the key in **Settings** (for example Ctrl+Alt+Space).
+- **Per-machine shortcuts**: Machines, Edit, **Shortcut**. It goes straight to
+  that machine; pressed again, it comes back.
+- **Screen edges**: in the **Layout** box on the Machines tab, drag a machine
+  to the side of the PC's screens where it sits. Pushing the cursor off that
+  edge switches to it; on the laptop, the opposite edge comes back.
+- With **Switch monitor inputs** on, the monitors follow automatically, and
+  with **Put windows back where they were** on, windows return to their
+  positions when the monitors come back.
+- With **Copy the clipboard** on, copied text and copied files (up to the
+  size limit) go along on every switch.
 
 ### Safety nets
 
-- Scroll Lock is handled inside the input hook, so it brings input back to the
-  PC even if the link or the rest of the app is stuck.
-- If the link drops, input returns to the PC, every held key on the laptop is
-  released, and the monitors are switched back to the PC.
+- The hotkeys are handled inside the input hook, so they bring input back to
+  the PC even if a link or the rest of the app is stuck.
+- If a link drops, input returns to the PC, every held key on the laptop is
+  released, and the laptop sends the monitors back to the PC.
+
+## Files
+
+- **Files** tab: pick the machine, then **Send files...** or **Send a
+  folder...**. Dropping files on the DeskBridge window sends them too.
+- Copy files in Explorer and switch machines: they are sent and put on the
+  other machine's clipboard, ready to paste.
+- Received files go to `Downloads\DeskBridge`.
+
+## Administrator mode
+
+Windows blocks injected input into windows running as administrator. On the
+laptop, **Settings > Restart as administrator** fixes that for the session, and
+**Start with Windows as administrator** creates a sign-in task that starts
+DeskBridge elevated without a prompt. UAC prompts, Ctrl+Alt+Del and the lock
+screen still need the laptop's own keyboard: they run on the secure desktop,
+which only a SYSTEM service can reach.
 
 ## Machines tab
 
 - **This PC**: name, role, address, version and fingerprint, plus the switch to
   announce this PC to other DeskBridge machines on the network.
-- **Your machines**: every saved PC with a live dot: green = connected, blue =
-  online (DeskBridge running), grey = offline. It also shows each one's
+- **Your machines**: every saved machine with a live dot: green = connected,
+  blue = online (DeskBridge running), grey = offline. It also shows each one's
   DeskBridge version and warns when they differ.
-  - **Use this machine** points the link at it (and reconnects).
-  - **Lock its screen** locks the connected PC, like Win+L.
+  - **Use keyboard and mouse here** / **Take keyboard and mouse back**.
+  - **Show its screens** switches only the monitors.
+  - **Send files...** opens the Files tab with that machine picked.
+  - **Lock its screen** locks it, like Win+L.
   - **Wake** sends a Wake-on-LAN packet (fill in the MAC under **Edit**; works
     for PCs with wake-on-LAN enabled, usually on Ethernet).
-  - **Edit** changes name, address, port, MAC or fingerprint; **Remove** deletes it.
+  - **Edit** changes name, address, port, MAC, fingerprint, side and shortcut;
+    **Remove** deletes it.
+- **Layout** (PC only): drag machines around This PC.
 - **Found on your network**: DeskBridge machines not saved yet, with **Add**.
-- **Add a machine by hand**: for PCs on another subnet, where broadcasts do not
-  reach.
+- **Add a machine by hand**: for machines on another subnet.
+
+## Log file
+
+Everything in the Log tab is also written to
+`%APPDATA%\DeskBridge\logs\deskbridge.log` (rotated at 1 MB, three old files
+kept). **Open log folder** in the Log or Settings tab opens it. Attach it to bug
+reports.
 
 ## Updates
 
@@ -148,7 +174,7 @@ start and every 6 hours (you can turn this off).
   **Switch machines** and **Quit**.
 - Closing the window only hides it; the link keeps running. Use **Quit** in the
   tray menu to exit.
-- **Start with Windows** (Link tab) adds DeskBridge to your sign-in apps, hidden
+- **Start with Windows** (Settings tab) adds DeskBridge to your sign-in apps, hidden
   in the tray. It points at the exe's current location, so move the exe to its
   final folder first.
 - **Start the link when DeskBridge opens** connects automatically once paired.
@@ -161,17 +187,30 @@ start and every 6 hours (you can turn this off).
 ```json
 {
   "role": "Host",
-  "peer_addr": "192.168.1.50",
   "port": 45454,
-  "peer_fingerprint": "AB:CD:...",
   "machine_name": "DESKTOP-PC",
-  "edge": "None",
+  "hotkey": { "vk": 145, "ctrl": false, "alt": false, "shift": false, "win": false },
   "switch_monitors": true,
+  "restore_windows": true,
   "sync_clipboard": true,
+  "clipboard_files_max_mb": 512,
   "auto_start_link": true,
+  "language": "System",
+  "machines": [
+    {
+      "name": "LAPTOP",
+      "address": "192.168.1.50",
+      "port": 45454,
+      "fingerprint": "AB:CD:...",
+      "mac": "",
+      "connect": true,
+      "edge": "Right",
+      "hotkey": { "vk": 49, "ctrl": true, "alt": true, "shift": false, "win": false }
+    }
+  ],
   "profiles": {
-    "24G4ZR": { "local": 15, "remote": 17, "enabled": true, "label": "Main" },
-    "E24-29": { "local": 17, "remote": 15, "enabled": false, "label": "" }
+    "24G4ZR": { "local": 15, "inputs": { "AB:CD:...": 17 }, "enabled": true, "label": "Main" },
+    "E24-29": { "local": 17, "inputs": {}, "enabled": true, "label": "" }
   },
   "monitor_order": ["24G4ZR", "E24-29"],
   "check_updates": true,
@@ -179,7 +218,10 @@ start and every 6 hours (you can turn this off).
 }
 ```
 
-`edge` is one of `None`, `Left`, `Right`, `Top`, `Bottom`.
+`edge` is one of `None`, `Left`, `Right`, `Top`, `Bottom`. `inputs` maps a
+machine's fingerprint to its input on that monitor (missing or `0` = not
+connected). `hotkey.vk` is a Windows virtual-key code (145 = Scroll Lock).
+Settings from 0.4 and earlier are converted on first start.
 
 ## Troubleshooting
 

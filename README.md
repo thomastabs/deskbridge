@@ -1,18 +1,17 @@
 # DeskBridge
 
-A software KVM switch and monitor input manager for a desk shared by a PC and a
-laptop, written in Rust with an [egui](https://github.com/emilk/egui) GUI.
+A software KVM switch and monitor input manager for a desk shared by a PC and
+one or more laptops, written in Rust with an [egui](https://github.com/emilk/egui) GUI.
 
 Press one hotkey (or push the mouse off a screen edge) and the keyboard, the
 mouse **and** the monitors all follow you to the other computer, with no cables
-to swap.
+to swap. Windows stay where they were, and copied text and files come along.
 
 ## Status
 
-Milestones 1 and 2 are written. Unit tests and a TLS loopback test pass in CI.
+Unit tests, a TLS loopback test and a file-transfer round trip pass in CI.
 DDC/CI input switching has been confirmed on an AOC 24G4ZR and a Lenovo
-ThinkVision E24-29; the keyboard and mouse link has not yet been tried between
-two machines.
+ThinkVision E24-29, and the link between a PC and a laptop works.
 
 | Feature | State |
 |---|---|
@@ -32,7 +31,13 @@ two machines.
 | Single instance (a second launch opens the running one) | Implemented |
 | Installs as a Windows app: Start menu, Windows Search, Settings > Apps, icon | Implemented |
 | In-app Help tab (searchable guide) | Implemented |
-| Configurable hotkey, several clients at once | Not started |
+| Several machines from one keyboard; per-machine monitor inputs | Implemented (0.5) |
+| Configurable hotkey and a shortcut per machine | Implemented (0.5) |
+| Layout editor for screen edges | Implemented (0.5) |
+| Window positions restored when the monitors come back | Implemented (0.5) |
+| File transfer: send, drop on the window, copy and paste across | Implemented (0.5) |
+| Administrator mode (admin windows); log file; Portuguese interface | Implemented (0.5) |
+| UAC prompts and the lock screen (needs a SYSTEM service) | Not planned for now |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
 
@@ -44,13 +49,14 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
    bar at the top: DeskBridge then lives in the Start menu and Windows Search,
    and updates itself.
 2. In each monitor's on-screen menu, **enable DDC/CI**.
-3. Run it on both machines. On each, open **Monitors**, press **Refresh**, set
-   the "This machine" and "Other machine" input values, and press **Save config**.
-4. Open **Machines** on both machines. Each one lists the other under "Found on
-   your network": check the fingerprint matches and press **Add** on both.
-5. On the laptop pick **Client** and press **Start**. On the PC pick **Host**,
-   enter the laptop's IP address and press **Start**.
-6. Press **Scroll Lock** on the PC to switch to the laptop, and again to come back.
+3. Run it on every machine. In **Settings**, choose "the PC with the keyboard
+   and mouse" on the PC and "driven by another PC" on the laptops.
+4. Open **Machines** on each. They list each other under "Found on your
+   network": check the fingerprint matches and press **Add** on both sides.
+5. On the PC, open **Monitors** and pick, for each monitor, the input this PC
+   and each laptop is plugged into.
+6. Press **Scroll Lock** on the PC to go to the next machine, and again to come
+   back. Change the hotkey in Settings, or give each machine its own shortcut.
 
 Full walkthrough and troubleshooting: [docs/USAGE.md](docs/USAGE.md).
 
@@ -59,8 +65,8 @@ Full walkthrough and troubleshooting: [docs/USAGE.md](docs/USAGE.md).
 Bump `version` in `Cargo.toml`, merge to `main`, then push a matching tag:
 
 ```
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 The Release workflow builds `deskbridge.exe`, writes `deskbridge.exe.sha256`
@@ -68,7 +74,8 @@ and publishes both. Installed copies pick the new version up automatically.
 
 ## Documentation
 
-- [Help](docs/HELP.md): the in-app guide (also the app's Help tab)
+- [Help](docs/HELP.md): the in-app guide (also the app's Help tab); in
+  Portuguese: [docs/HELP.pt.md](docs/HELP.pt.md)
 - [Usage guide](docs/USAGE.md): setup, pairing, input codes, troubleshooting
 - [Architecture](docs/ARCHITECTURE.md): components, threads, protocol, security model
 - [Roadmap](docs/ROADMAP.md): milestones and open questions
@@ -77,8 +84,8 @@ and publishes both. Installed copies pick the new version up automatically.
 ## Security
 
 The link carries every keystroke, passwords included. It only runs over TLS 1.3
-with mutual authentication, and each side accepts exactly one peer: the
-certificate fingerprint you paired. There is no plaintext mode.
+with mutual authentication, and each side accepts only the machines you added,
+by certificate fingerprint. There is no plaintext mode.
 
 Installing software that captures and injects input on a managed work laptop
 usually needs IT approval. Endpoint security tools may flag it.

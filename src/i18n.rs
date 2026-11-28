@@ -337,8 +337,8 @@ mod tests {
                 Some('n') => out.push('\n'),
                 Some('"') => out.push('"'),
                 Some('\\') => out.push('\\'),
-                Some('\n') => {
-                    // Line continuation: skip leading whitespace.
+                // Line continuation (LF, or CRLF in a Windows checkout).
+                Some('\n') | Some('\r') => {
                     while chars.peek().is_some_and(|c| c.is_whitespace()) {
                         chars.next();
                     }
