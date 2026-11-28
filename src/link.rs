@@ -27,9 +27,18 @@ const RETRY_DELAY: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkStatus {
     Stopped,
-    Listening { port: u16 },
-    Connecting { addr: String },
-    Connected { peer: String },
+    Listening {
+        port: u16,
+    },
+    Connecting {
+        addr: String,
+    },
+    Connected {
+        /// "name (address)"
+        peer: String,
+        /// The peer's app version, empty for 0.2.x.
+        version: String,
+    },
 }
 
 impl LinkStatus {
@@ -232,14 +241,21 @@ async fn session<S>(
     let hello = Message::Hello {
         version: PROTOCOL_VERSION,
         name: p.name.clone(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
     };
     if let Err(e) = write_msg(&mut writer, &hello).await {
         emit(LinkEvent::Log(format!("{addr}: handshake failed: {e:#}")));
         return;
     }
-    let peer_name = match tokio::time::timeout(PEER_TIMEOUT, lines.next_line()).await {
+    let (peer_name, peer_version) = match tokio::time::timeout(PEER_TIMEOUT, lines.next_line())
+        .await
+    {
         Ok(Ok(Some(line))) => match protocol::decode(&line) {
-            Ok(Message::Hello { version, name }) if version == PROTOCOL_VERSION => name,
+            Ok(Message::Hello {
+                version,
+                name,
+                app_version,
+            }) if version == PROTOCOL_VERSION => (name, app_version),
             Ok(Message::Hello { version, .. }) => {
                 emit(LinkEvent::Log(format!(
                     "{addr}: protocol version {version} does not match ours ({PROTOCOL_VERSION}); update both machines"
@@ -261,6 +277,7 @@ async fn session<S>(
     emit(LinkEvent::Log(format!("connected to {peer}")));
     emit(LinkEvent::Status(LinkStatus::Connected {
         peer: peer.clone(),
+        version: peer_version,
     }));
 
     let mut heartbeat = tokio::time::interval(HEARTBEAT);

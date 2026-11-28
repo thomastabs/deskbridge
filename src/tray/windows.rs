@@ -147,6 +147,39 @@ pub fn spawn(
         .map_err(|e| anyhow::anyhow!("cannot create the tray icon: {e}"))
 }
 
+/// Holds a named mutex for the life of the process so only one DeskBridge
+/// runs per user session. If another copy is running, its window is brought
+/// forward and `false` is returned. With `wait`, keeps trying for a few
+/// seconds first (used right after an update, while the old copy exits).
+pub fn single_instance(wait: bool) -> bool {
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+
+    let name = wide("Local\\DeskBridge.SingleInstance");
+    let attempts = if wait { 40 } else { 1 };
+    for attempt in 0..attempts {
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        if !handle.is_null() && !exists {
+            // Intentionally never closed: the OS releases it when we exit.
+            return true;
+        }
+        if !handle.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(handle);
+            }
+        }
+        if attempt + 1 < attempts {
+            thread::sleep(Duration::from_millis(250));
+        }
+    }
+    let title = wide("DeskBridge");
+    let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+    show_window(hwnd as isize);
+    false
+}
+
 pub fn show_window(hwnd: isize) {
     if hwnd == 0 {
         return;

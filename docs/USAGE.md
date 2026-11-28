@@ -49,7 +49,13 @@ machine" value is the PC's "other machine" value.
 
 ## 2. Pair the machines
 
-Open the **Link** tab on both machines.
+The easy way: open the **Machines** tab on both PCs. With both running on the
+same network, each lists the other under **Found on your network**. Check that
+the fingerprint shown matches the one on the other PC's "This PC" card, then
+press **Add** on both. (Allow DeskBridge through Windows Firewall when asked;
+discovery uses UDP port 45455.)
+
+By hand, from the **Link** tab:
 
 1. Each machine shows **This machine's fingerprint**. Press **Copy** and get it
    to the other machine (a chat message to yourself works).
@@ -87,6 +93,22 @@ The status dot turns green on both when they are connected.
   PC even if the link or the rest of the app is stuck.
 - If the link drops, input returns to the PC, every held key on the laptop is
   released, and the monitors are switched back to the PC.
+
+## Machines tab
+
+- **This PC**: name, role, address, version and fingerprint, plus the switch to
+  announce this PC to other DeskBridge machines on the network.
+- **Your machines**: every saved PC with a live dot: green = connected, blue =
+  online (DeskBridge running), grey = offline. It also shows each one's
+  DeskBridge version and warns when they differ.
+  - **Use this machine** points the link at it (and reconnects).
+  - **Lock its screen** locks the connected PC, like Win+L.
+  - **Wake** sends a Wake-on-LAN packet (fill in the MAC under **Edit**; works
+    for PCs with wake-on-LAN enabled, usually on Ethernet).
+  - **Edit** changes name, address, port, MAC or fingerprint; **Remove** deletes it.
+- **Found on your network**: DeskBridge machines not saved yet, with **Add**.
+- **Add a machine by hand**: for PCs on another subnet, where broadcasts do not
+  reach.
 
 ## Updates
 
@@ -154,6 +176,18 @@ start and every 6 hours (you can turn this off).
 - Windows does not report model names, so DeskBridge reads them from the
   capabilities string. If that fails (DDC/CI off, or the monitor is busy
   switching), press Refresh once the monitor has settled.
+
+**"Windows no longer sees this monitor"**
+- When a monitor switches to the other machine, Windows (especially over
+  DisplayPort) treats it as unplugged and drops it. DeskBridge re-detects the
+  monitors and retries automatically, but a monitor Windows no longer lists can
+  only be switched back by the other machine (DeskBridge running there) or with
+  the monitor's own input button. Tested: the AOC 24G4ZR on DisplayPort behaves
+  this way.
+
+**Inputs marked "(not listed)"**
+- The monitor did not list that input in its capabilities. Some monitors accept
+  it anyway (the Lenovo E24-29 accepts DisplayPort `0x0F`).
 
 **A monitor jumps straight back after switching**
 - With nothing connected to the target input, many monitors find no signal and

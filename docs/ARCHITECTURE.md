@@ -36,7 +36,12 @@ flowchart LR
 | `src/input/windows.rs` | Low-level hooks (capture) and `SendInput` (injection) |
 | `src/input/geometry.rs` | Screen-edge maths, platform independent and unit tested |
 | `src/input/unsupported.rs` | Stubs so the app builds on other platforms |
-| `src/monitor.rs` | DDC/CI worker thread |
+| `src/monitor.rs` | DDC/CI worker thread, retries with fresh handles |
+| `src/app/machines.rs` | Machines tab |
+| `src/discovery.rs` | UDP beacons on port 45455: who is on the network |
+| `src/wol.rs` | Wake-on-LAN magic packets |
+| `src/tray/` | Tray icon, show/hide, start with Windows, single instance |
+| `src/updater.rs` | GitHub Releases check, SHA-256 verified self-update |
 | `src/config.rs` | Settings in `%APPDATA%\DeskBridge\deskbridge.json` |
 
 ## Threads
@@ -118,6 +123,11 @@ Newline-delimited JSON over the TLS stream (`src/protocol.rs`).
   exactly one certificate: the pinned fingerprint. Chains, names and dates are
   not used, which is the same trust model as SSH host keys.
 - There is no plaintext mode. The client only listens on the configured port.
+- Discovery beacons (name, version, role, port, fingerprint) are plain UDP
+  broadcasts on the LAN. They are never trusted: adding a machine still asks
+  the user to compare fingerprints, and the link only accepts the pinned
+  certificate. Turn discovery off on untrusted networks.
+- Remote commands (lock screen) only travel over the authenticated link.
 - The private key is stored unencrypted in the user's profile. Anyone with
   access to that profile could impersonate the machine.
 

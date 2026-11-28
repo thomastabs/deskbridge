@@ -27,7 +27,10 @@ two machines.
 | Tray icon with status colour, close-to-tray, start with Windows | Implemented |
 | Choose, name and order the monitors that switch | Implemented |
 | Self-updater from GitHub Releases (manual or automatic) | Implemented |
-| Configurable hotkey | Not started |
+| Machines tab: saved PCs, online status, LAN discovery, one-click pairing | Implemented |
+| Remote lock screen, Wake-on-LAN | Implemented |
+| Single instance (a second launch opens the running one) | Implemented |
+| Configurable hotkey, several clients at once | Not started |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
 
@@ -39,8 +42,8 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
 2. In each monitor's on-screen menu, **enable DDC/CI**.
 3. Run it on both machines. On each, open **Monitors**, press **Refresh**, set
    the "This machine" and "Other machine" input values, and press **Save config**.
-4. Open **Link** on both machines and pair them: copy each machine's fingerprint
-   into the other's "Other machine's fingerprint" field.
+4. Open **Machines** on both machines. Each one lists the other under "Found on
+   your network": check the fingerprint matches and press **Add** on both.
 5. On the laptop pick **Client** and press **Start**. On the PC pick **Host**,
    enter the laptop's IP address and press **Start**.
 6. Press **Scroll Lock** on the PC to switch to the laptop, and again to come back.

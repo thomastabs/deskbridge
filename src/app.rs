@@ -1,6 +1,9 @@
-//! The egui front end: Monitors, Link, Updates and Log tabs.
+//! The egui front end: Monitors, Machines, Link, Updates and Log tabs.
+
+mod machines;
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -8,8 +11,9 @@ use std::sync::{Arc, Mutex};
 use eframe::egui;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use crate::config::{Config, Role};
+use crate::config::{Config, Machine, Role};
 use crate::core::{Core, CoreCmd, UiEvent};
+use crate::discovery::{self, Discovery, Seen};
 use crate::identity::{self, Identity};
 use crate::input::TOGGLE_HOTKEY_NAME;
 use crate::link::LinkStatus;
@@ -21,6 +25,7 @@ use crate::updater::{self, UpdateCmd, UpdateGuards, UpdateState};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Monitors,
+    Machines,
     Link,
     Updates,
     Log,
@@ -48,6 +53,14 @@ pub struct App {
     update_rx: Receiver<UpdateState>,
     update_state: UpdateState,
     guards: UpdateGuards,
+    ctx: egui::Context,
+    discovery: Option<Discovery>,
+    disc_tx: Sender<Seen>,
+    disc_rx: Receiver<Seen>,
+    /// Latest beacon per fingerprint.
+    discovered: HashMap<String, Seen>,
+    local_ip: Option<IpAddr>,
+    new_machine: Machine,
 }
 
 fn tray_state(status: &LinkStatus, remote: bool) -> TrayState {
@@ -150,6 +163,7 @@ impl App {
             })
         };
 
+        let (disc_tx, disc_rx) = mpsc::channel();
         let mut app = Self {
             tab: Tab::Monitors,
             cfg,
@@ -170,7 +184,15 @@ impl App {
             update_rx,
             update_state: UpdateState::Idle,
             guards,
+            ctx: cc.egui_ctx.clone(),
+            discovery: None,
+            disc_tx,
+            disc_rx,
+            discovered: HashMap::new(),
+            local_ip: discovery::local_ip(),
+            new_machine: Machine::default(),
         };
+        app.sync_discovery();
         if let Err(e) = &app.identity {
             app.push_log(format!(
                 "ERROR: cannot load or create the TLS identity: {e}"
@@ -212,6 +234,7 @@ impl App {
 
     fn save(&mut self) {
         self.apply();
+        self.sync_discovery();
         match self.cfg.save() {
             Ok(()) => self.push_log(format!("Config saved to {}", Config::path().display())),
             Err(e) => self.push_log(format!("ERROR saving config: {e}")),
@@ -247,9 +270,19 @@ impl App {
             }
             self.update_state = state;
         }
+        while let Ok(seen) = self.disc_rx.try_recv() {
+            self.discovered
+                .insert(crate::identity::normalize(&seen.beacon.fingerprint), seen);
+        }
         while let Ok(ev) = self.ui_rx.try_recv() {
             match ev {
-                UiEvent::Status(s) => self.status = s,
+                UiEvent::Status(s) => {
+                    let connected = s.is_connected();
+                    self.status = s;
+                    if let Some(d) = &self.discovery {
+                        d.update(|b| b.connected = connected);
+                    }
+                }
                 UiEvent::Remote(r) => self.remote = r,
                 UiEvent::Log(s) => self.push_log(s),
             }
@@ -318,8 +351,22 @@ impl App {
         let count = ordered.len();
         let mut move_req: Option<(String, isize)> = None;
 
+        let mut forget: Option<String> = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (i, m) in ordered.iter().enumerate() {
+                if monitor::is_unidentified(&m.id) {
+                    ui.group(|ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.strong(format!("{}. Unidentified monitor", i + 1));
+                        ui.colored_label(
+                            egui::Color32::YELLOW,
+                            "Windows did not return this monitor's model, so it cannot be \
+                             configured. Make sure DDC/CI is on in its menu and that it is \
+                             showing this machine, then press Refresh.",
+                        );
+                    });
+                    continue;
+                }
                 let p = self.cfg.profiles.entry(m.id.clone()).or_default();
                 ui.push_id(&m.id, |ui| {
                     ui.group(|ui| {
@@ -331,83 +378,69 @@ impl App {
                                 format!("{} ({})", p.label.trim(), m.name)
                             };
                             ui.strong(format!("{}. {title}", i + 1));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .add_enabled(i + 1 < count, egui::Button::new("Move down"))
-                                        .clicked()
-                                    {
-                                        move_req = Some((m.id.clone(), 1));
-                                    }
-                                    if ui
-                                        .add_enabled(i > 0, egui::Button::new("Move up"))
-                                        .clicked()
-                                    {
-                                        move_req = Some((m.id.clone(), -1));
-                                    }
-                                },
-                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.add_enabled(i + 1 < count, egui::Button::new("Move down")).clicked() {
+                                    move_req = Some((m.id.clone(), 1));
+                                }
+                                if ui.add_enabled(i > 0, egui::Button::new("Move up")).clicked() {
+                                    move_req = Some((m.id.clone(), -1));
+                                }
+                            });
                         });
                         ui.horizontal(|ui| {
-                            changed |= ui
-                                .checkbox(&mut p.enabled, "Switch with keyboard & mouse")
-                                .changed();
+                            changed |= ui.checkbox(&mut p.enabled, "Switch with keyboard & mouse").changed();
                             ui.label("Name:");
                             changed |= ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut p.label)
-                                        .hint_text(&m.name)
-                                        .desired_width(160.0),
-                                )
+                                .add(egui::TextEdit::singleline(&mut p.label).hint_text(&m.name).desired_width(160.0))
                                 .lost_focus();
                         });
-                        if !m.supported_inputs.is_empty() {
-                            let list: Vec<String> = m
-                                .supported_inputs
-                                .iter()
-                                .map(|v| format!("0x{v:02X}"))
-                                .collect();
-                            ui.weak(format!("Inputs it lists: {}", list.join(", ")));
-                        }
                         match m.current_input {
-                            Some(v) => ui.label(format!("Current input (VCP 0x60): 0x{v:02X}")),
+                            Some(v) => ui.label(format!("Showing: {}", monitor::input_name(v))),
                             None => ui.colored_label(
                                 egui::Color32::YELLOW,
-                                "Input source not readable: DDC/CI off, unsupported, or the \
-                                 monitor is showing the other machine",
+                                "Current input not readable (DDC/CI off, or the monitor is busy switching)",
                             ),
                         };
+                        let current: Vec<u16> = m.current_input.into_iter().chain([p.local, p.remote]).collect();
+                        let choices = monitor::input_choices(&m.supported_inputs, &current);
+                        let label_for = |v: u16| {
+                            let listed = m.supported_inputs.contains(&v);
+                            if listed || m.supported_inputs.is_empty() {
+                                monitor::input_name(v)
+                            } else {
+                                format!("{} (not listed)", monitor::input_name(v))
+                            }
+                        };
                         ui.horizontal(|ui| {
-                            ui.label("This machine input:");
-                            ui.add(
-                                egui::DragValue::new(&mut p.local)
-                                    .range(0..=255)
-                                    .hexadecimal(2, false, true),
-                            );
-                            ui.label("Other machine input:");
-                            ui.add(
-                                egui::DragValue::new(&mut p.remote)
-                                    .range(0..=255)
-                                    .hexadecimal(2, false, true),
-                            );
+                            ui.label("This machine is on:");
+                            egui::ComboBox::from_id_salt("local")
+                                .selected_text(monitor::input_name(p.local))
+                                .show_ui(ui, |ui| {
+                                    for v in &choices {
+                                        changed |= ui.selectable_value(&mut p.local, *v, label_for(*v)).changed();
+                                    }
+                                });
+                            ui.label("Other machine is on:");
+                            egui::ComboBox::from_id_salt("remote")
+                                .selected_text(monitor::input_name(p.remote))
+                                .show_ui(ui, |ui| {
+                                    for v in &choices {
+                                        changed |= ui.selectable_value(&mut p.remote, *v, label_for(*v)).changed();
+                                    }
+                                });
                         });
+                        if p.local == p.remote {
+                            ui.colored_label(egui::Color32::YELLOW, "Both machines are set to the same input.");
+                        }
                         ui.horizontal(|ui| {
                             if ui.button("Switch to other machine").clicked() {
-                                let _ = self.mon_tx.send(Cmd::SetInput {
-                                    id: m.id.clone(),
-                                    value: p.remote,
-                                });
+                                let _ = self.mon_tx.send(Cmd::SetInput { id: m.id.clone(), value: p.remote });
                             }
                             if ui.button("Switch to this machine").clicked() {
-                                let _ = self.mon_tx.send(Cmd::SetInput {
-                                    id: m.id.clone(),
-                                    value: p.local,
-                                });
+                                let _ = self.mon_tx.send(Cmd::SetInput { id: m.id.clone(), value: p.local });
                             }
                             if ui.button("Read capabilities").clicked() {
-                                let _ =
-                                    self.mon_tx.send(Cmd::ReadCapabilities { id: m.id.clone() });
+                                let _ = self.mon_tx.send(Cmd::ReadCapabilities { id: m.id.clone() });
                             }
                         });
                         if let Some(text) = self.caps.get(&m.id) {
@@ -418,8 +451,41 @@ impl App {
                     })
                 });
             }
+
+            // Saved monitors that are not detected right now.
+            let mut missing: Vec<String> = self
+                .cfg
+                .profiles
+                .keys()
+                .filter(|k| !known.contains(k))
+                .cloned()
+                .collect();
+            missing.sort();
+            if !missing.is_empty() {
+                ui.add_space(6.0);
+                ui.strong("Saved monitors not detected right now");
+                ui.weak(
+                    "A monitor showing the other machine disappears from Windows until it \
+                     comes back. Forget the ones you no longer use.",
+                );
+                for id in missing {
+                    ui.horizontal(|ui| {
+                        let p = self.cfg.profiles.get(&id).cloned().unwrap_or_default();
+                        let label = if p.label.trim().is_empty() { id.clone() } else { format!("{} ({id})", p.label) };
+                        ui.label(label);
+                        if ui.button("Forget").clicked() {
+                            forget = Some(id.clone());
+                        }
+                    });
+                }
+            }
         });
 
+        if let Some(id) = forget {
+            self.cfg.profiles.remove(&id);
+            self.cfg.monitor_order.retain(|x| x != &id);
+            changed = true;
+        }
         if let Some((id, delta)) = move_req {
             self.cfg.move_monitor(&known, &id, delta);
             changed = true;
@@ -427,8 +493,8 @@ impl App {
 
         ui.separator();
         ui.weak(
-            "Common VCP 0x60 values: 0x0F = DisplayPort 1, 0x10 = DisplayPort 2, \
-             0x11 = HDMI 1, 0x12 = HDMI 2. Some monitors accept inputs they do not list.",
+            "Inputs marked \"not listed\" are not in the monitor's capabilities string; \
+             some monitors accept them anyway.",
         );
         if changed {
             self.save();
@@ -449,9 +515,14 @@ impl App {
                 LinkStatus::Connecting { addr } => {
                     (egui::Color32::YELLOW, format!("Connecting to {addr}..."))
                 }
-                LinkStatus::Connected { peer } => {
-                    (egui::Color32::GREEN, format!("Connected to {peer}"))
-                }
+                LinkStatus::Connected { peer, version } => (
+                    egui::Color32::GREEN,
+                    if version.is_empty() {
+                        format!("Connected to {peer}")
+                    } else {
+                        format!("Connected to {peer}, DeskBridge {version}")
+                    },
+                ),
             };
             let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
             ui.painter().circle_filled(rect.center(), 5.0, color);
@@ -728,6 +799,7 @@ impl eframe::App for App {
         egui::TopBottomPanel::top("tabs").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Monitors, "Monitors");
+                ui.selectable_value(&mut self.tab, Tab::Machines, "Machines");
                 ui.selectable_value(&mut self.tab, Tab::Link, "Link");
                 let updates = if matches!(self.update_state, UpdateState::Available(_)) {
                     "Updates (1)"
@@ -754,6 +826,9 @@ impl eframe::App for App {
             Tab::Monitors => self.monitors_ui(ui),
             Tab::Link => {
                 egui::ScrollArea::vertical().show(ui, |ui| self.link_ui(ui));
+            }
+            Tab::Machines => {
+                egui::ScrollArea::vertical().show(ui, |ui| self.machines_ui(ui));
             }
             Tab::Updates => self.updates_ui(ui),
             Tab::Log => self.log_ui(ui),

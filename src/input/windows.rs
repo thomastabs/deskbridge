@@ -53,6 +53,14 @@ pub fn cursor_pos() -> (i32, i32) {
     (p.x, p.y)
 }
 
+/// Locks this machine's screen, like Win+L.
+pub fn lock_workstation() -> anyhow::Result<()> {
+    if unsafe { windows_sys::Win32::System::Shutdown::LockWorkStation() } == 0 {
+        anyhow::bail!("LockWorkStation failed");
+    }
+    Ok(())
+}
+
 pub fn warp_cursor(x: i32, y: i32) {
     unsafe {
         SetCursorPos(x, y);

@@ -31,7 +31,11 @@
 ## Milestone 4: polish
 
 - [x] Tray icon with status colour, close to tray, start with Windows
-- [ ] Single-instance guard (a second copy would fight over the hooks)
+- [x] Single-instance guard; a second launch brings the running copy forward
+- [x] Self-updater from GitHub Releases
+- [x] Machines tab: saved PCs, live status via LAN discovery, one-click pairing,
+      remote lock, Wake-on-LAN
+- [ ] Several clients at once (hotkey or edge picks which PC gets the keyboard)
 - [ ] Configurable hotkey
 - [ ] Machine and monitor layout editor in the GUI
 - [ ] Optional elevated mode or service for UAC prompts and the lock screen
