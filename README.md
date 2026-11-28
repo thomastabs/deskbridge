@@ -63,14 +63,9 @@ Full walkthrough and troubleshooting: [docs/USAGE.md](docs/USAGE.md).
 
 ## Releasing
 
-Bump `version` in `Cargo.toml`, merge to `main`, then push a matching tag:
-
-```
-git tag v0.5.0
-git push origin v0.5.0
-```
-
-The Release workflow builds `deskbridge.exe`, writes `deskbridge.exe.sha256`
+Bump `version` in `Cargo.toml` and merge to `main`. When `main` has a version
+that has no release yet, the Release workflow tags it and publishes it (pushing
+a `v0.x.y` tag by hand also works). It builds `deskbridge.exe`, writes `deskbridge.exe.sha256`
 and publishes both. Installed copies pick the new version up automatically.
 
 ## Documentation
