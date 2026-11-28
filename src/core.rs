@@ -236,7 +236,7 @@ impl Controller {
         }
         let cmd = monitor::Cmd::SwitchAll {
             to_remote,
-            profiles: self.cfg.profiles.clone(),
+            plan: self.cfg.switch_plan(),
             quiet,
         };
         if delay.is_zero() {

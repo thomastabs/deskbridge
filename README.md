@@ -25,15 +25,17 @@ two machines.
 | Monitors switch automatically with keyboard and mouse | Implemented |
 | Clipboard text sync on switch | Implemented |
 | Tray icon with status colour, close-to-tray, start with Windows | Implemented |
-| Layout editor, configurable hotkey | Not started |
+| Choose, name and order the monitors that switch | Implemented |
+| Self-updater from GitHub Releases (manual or automatic) | Implemented |
+| Configurable hotkey | Not started |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
 
 ## Quick start (Windows)
 
-1. Download `deskbridge.exe` from the latest successful
-   [CI run](https://github.com/thomastabs/deskbridge/actions) (artifact
-   `deskbridge-windows`), or build it with `cargo build --release`.
+1. Download `deskbridge.exe` from the latest
+   [release](https://github.com/thomastabs/deskbridge/releases/latest), or
+   build it with `cargo build --release`. After that, the app updates itself.
 2. In each monitor's on-screen menu, **enable DDC/CI**.
 3. Run it on both machines. On each, open **Monitors**, press **Refresh**, set
    the "This machine" and "Other machine" input values, and press **Save config**.
@@ -44,6 +46,18 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
 6. Press **Scroll Lock** on the PC to switch to the laptop, and again to come back.
 
 Full walkthrough and troubleshooting: [docs/USAGE.md](docs/USAGE.md).
+
+## Releasing
+
+Bump `version` in `Cargo.toml`, merge to `main`, then push a matching tag:
+
+```
+git tag v0.2.1
+git push origin v0.2.1
+```
+
+The Release workflow builds `deskbridge.exe`, writes `deskbridge.exe.sha256`
+and publishes both. Installed copies pick the new version up automatically.
 
 ## Documentation
 

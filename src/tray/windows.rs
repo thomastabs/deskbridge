@@ -24,8 +24,11 @@ fn icon(state: TrayState) -> Option<Icon> {
     Icon::from_rgba(icon_rgba(state, 32), 32, 32).ok()
 }
 
-fn tooltip(state: TrayState) -> String {
-    format!("DeskBridge: {}", state.describe())
+fn tooltip(state: TrayState, update: Option<&str>) -> String {
+    match update {
+        Some(v) => format!("DeskBridge: {} (update {v} available)", state.describe()),
+        None => format!("DeskBridge: {}", state.describe()),
+    }
 }
 
 /// Starts the tray thread. Actions from the menu or the icon are passed to
@@ -44,11 +47,14 @@ pub fn spawn(
                 true,
                 None,
             );
+            let update = MenuItem::new("No update available", false, None);
             let quit = MenuItem::new("Quit", true, None);
             let menu = Menu::new();
             let built = menu
                 .append(&open)
                 .and_then(|_| menu.append(&toggle))
+                .and_then(|_| menu.append(&PredefinedMenuItem::separator()))
+                .and_then(|_| menu.append(&update))
                 .and_then(|_| menu.append(&PredefinedMenuItem::separator()))
                 .and_then(|_| menu.append(&quit));
             if let Err(e) = built {
@@ -59,7 +65,7 @@ pub fn spawn(
             let mut builder = TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
                 .with_menu_on_left_click(false)
-                .with_tooltip(tooltip(TrayState::Off));
+                .with_tooltip(tooltip(TrayState::Off, None));
             if let Some(i) = icon(TrayState::Off) {
                 builder = builder.with_icon(i);
             }
@@ -73,6 +79,7 @@ pub fn spawn(
             let _ = ready_tx.send(Ok(()));
 
             let mut state = TrayState::Off;
+            let mut pending: Option<String> = None;
             loop {
                 // The tray's hidden window lives on this thread, so pump its messages.
                 unsafe {
@@ -87,6 +94,8 @@ pub fn spawn(
                         on_action(TrayAction::Show);
                     } else if ev.id == *toggle.id() {
                         on_action(TrayAction::Toggle);
+                    } else if ev.id == *update.id() {
+                        on_action(TrayAction::InstallUpdate);
                     } else if ev.id == *quit.id() {
                         on_action(TrayAction::Quit);
                     }
@@ -110,8 +119,22 @@ pub fn spawn(
                         if s != state {
                             state = s;
                             let _ = tray.set_icon(icon(s));
-                            let _ = tray.set_tooltip(Some(tooltip(s)));
+                            let _ = tray.set_tooltip(Some(tooltip(s, pending.as_deref())));
                         }
+                    }
+                    Ok(TrayMsg::Update(v)) => {
+                        match &v {
+                            Some(version) => {
+                                update.set_text(format!("Install update {version}"));
+                                update.set_enabled(true);
+                            }
+                            None => {
+                                update.set_text("No update available");
+                                update.set_enabled(false);
+                            }
+                        }
+                        pending = v;
+                        let _ = tray.set_tooltip(Some(tooltip(state, pending.as_deref())));
                     }
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => break,
