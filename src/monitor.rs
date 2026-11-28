@@ -115,9 +115,12 @@ pub fn caps_inputs(caps: &str) -> Vec<u16> {
     Vec::new()
 }
 
-fn enumerate(ev: &dyn Fn(Event)) -> Vec<Known> {
+/// `previous` is the last enumeration's keys, by position: while a monitor is
+/// switching inputs it often cannot answer DDC, and keeping its old key keeps
+/// its saved profile attached.
+fn enumerate(ev: &dyn Fn(Event), previous: &[String]) -> Vec<Known> {
     let mut known: Vec<Known> = Vec::new();
-    for mut d in Display::enumerate() {
+    for (index, mut d) in Display::enumerate().into_iter().enumerate() {
         // The Windows backend only knows "Generic PnP Monitor", so read the
         // capabilities string for the real model name.
         let caps = d
@@ -133,7 +136,10 @@ fn enumerate(ev: &dyn Fn(Event)) -> Vec<Known> {
         let base = match (&d.info.manufacturer_id, &model) {
             (Some(m), Some(model)) => format!("{m} {model}"),
             (None, Some(model)) => model.clone(),
-            _ => d.info.id.clone(),
+            _ => match previous.get(index) {
+                Some(prev) => prev.clone(),
+                None => d.info.id.clone(),
+            },
         };
         let mut key = base.clone();
         let mut n = 2;
@@ -181,7 +187,8 @@ fn worker(cmd_rx: Receiver<Cmd>, ev_tx: Sender<Event>, ctx: egui::Context) {
     for cmd in cmd_rx {
         match cmd {
             Cmd::Refresh => {
-                displays = enumerate(&send);
+                let previous: Vec<String> = displays.iter().map(|k| k.key.clone()).collect();
+                displays = enumerate(&send, &previous);
                 let infos = displays.iter_mut().map(describe).collect();
                 send(Event::Monitors(infos));
             }
@@ -201,7 +208,7 @@ fn worker(cmd_rx: Receiver<Cmd>, ev_tx: Sender<Event>, ctx: egui::Context) {
                 quiet,
             } => {
                 if displays.is_empty() {
-                    displays = enumerate(&send);
+                    displays = enumerate(&send, &[]);
                 }
                 let side = if to_remote {
                     "other machine"

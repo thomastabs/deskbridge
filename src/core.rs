@@ -41,6 +41,7 @@ enum Event {
     Capture(CaptureEvent),
 }
 
+#[derive(Clone)]
 pub struct Core {
     tx: Sender<Event>,
 }
