@@ -2,14 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -17,14 +16,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # Style checks are advisory until the code has been formatted once.
       - name: Format check
         run: cargo fmt --check
-        continue-on-error: true
 
       - name: Clippy
-        run: cargo clippy --all-targets
-        continue-on-error: true
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Test
         run: cargo test
