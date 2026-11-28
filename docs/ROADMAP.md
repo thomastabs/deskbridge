@@ -1,41 +1,47 @@
 # Roadmap
 
-## Milestone 1: monitor control (scaffold written)
+## Milestone 1: monitor control
 
 - [x] egui app with Monitors, Link and Log tabs
 - [x] DDC/CI worker thread: enumerate, read and set input (`0x60`), capabilities
-- [x] Per-monitor input profiles in `deskbridge.json`
-- [x] Protocol messages defined, with a round-trip test
-- [ ] Compile cleanly on Windows (CI will confirm)
-- [ ] Verify on the real monitors: do both accept `0x60`, which values, and do
-      they respond while showing the other machine?
+- [x] Per-monitor input profiles saved to `deskbridge.json`
+- [x] Compiles and passes tests on Windows CI
+- [ ] Verify on the real monitors (AOC 24G4ZRE, Lenovo ThinkVision E24-29): do
+      both accept `0x60`, which values, and do they respond while showing the
+      other machine?
 
 ## Milestone 2: keyboard and mouse forwarding
 
-- [ ] Host: low-level keyboard and mouse hooks, swallow events while forwarding
-- [ ] Client: `SendInput` injection with scan codes
-- [ ] TCP link with `Hello`, heartbeat and reconnect
-- [ ] Mutual TLS with pinned certificates and a one-time pairing flow
-- [ ] Release stuck keys on disconnect, plus a local panic hotkey
-- [ ] Hotkey to toggle control between machines
+- [x] Host: low-level keyboard and mouse hooks, events swallowed while forwarding
+- [x] Client: `SendInput` injection with scan codes, absolute mouse positioning
+- [x] Link with `Hello`, version check, heartbeat, timeout and reconnect
+- [x] Mutual TLS 1.3 with pinned certificates and fingerprint pairing
+- [x] Release held keys and buttons on disconnect or switch
+- [x] Toggle hotkey (Scroll Lock) that always returns input to the host
+- [ ] Test between the PC and the laptop (or a Hyper-V VM as the client)
 
 ## Milestone 3: seamless switching
 
-- [ ] Screen-edge detection and cursor handoff
-- [ ] Switching control also switches the monitors' inputs
-- [ ] Debounce and ordering so the monitors and input change together
+- [x] Optional screen-edge switching with cursor handoff
+- [x] Switching keyboard and mouse also switches the monitors' inputs
+- [x] Clipboard text sync on every switch
+- [ ] Tune edge switching on real hardware (dead zones, corners, uneven monitors)
+- [ ] Order monitor and input switching so nothing lands on a dark screen
 
 ## Milestone 4: polish
 
-- [ ] Tray icon and auto-start
-- [ ] Clipboard sync (text first)
+- [ ] Tray icon, start minimised, auto-start with Windows
+- [ ] Configurable hotkey
 - [ ] Machine and monitor layout editor in the GUI
-- [ ] Installer or signed release builds
+- [ ] Optional elevated mode or service for UAC prompts and the lock screen
+- [ ] Signed release builds or an installer
 
 ## Open questions
 
-- Do both monitors accept DDC commands while showing the other input? If yes, a
-  host-only agent could handle everything, with nothing installed on the laptop.
-- How should the lock screen and elevated windows be handled? Options: run as a
-  service, or fall back to the physical keyboard.
-- Is JSON fast enough for mouse movement, or is a binary format needed?
+- Do both monitors accept DDC commands while showing the other input? If yes,
+  the host alone can switch them both ways (DeskBridge already tries this as a
+  fallback).
+- Does Windows rearrange windows when a monitor switches away? If so, look at
+  keeping the signal alive or restoring window positions.
+- Is JSON fast enough for mouse movement at high polling rates, or is a binary
+  format needed?

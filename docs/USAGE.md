@@ -2,58 +2,102 @@
 
 ## Prerequisites
 
-- Windows 10 or 11 on both machines
-- Rust (MSVC toolchain) and the Visual Studio C++ Build Tools, to build from source
+- Windows 10 or 11 on both machines, on the same network
 - **DDC/CI enabled** on every monitor you want to control (in its on-screen menu)
+- To build from source: Rust (MSVC toolchain) and the Visual Studio C++ Build Tools
 
-## Build and run
+## Get the app
+
+Either download `deskbridge.exe` from the latest successful CI run on GitHub
+(Actions, artifact `deskbridge-windows`), or build it:
 
 ```
-cargo run --release
+cargo build --release
 ```
 
-The release binary is `target/release/deskbridge.exe`. Copy it to the other
-machine, or build there.
+The binary is `target/release/deskbridge.exe`. Put a copy on both machines.
 
-## First run: find your monitors' input codes
+Settings and the machine's identity live in `%APPDATA%\DeskBridge`.
+
+## 1. Monitor input codes (on each machine)
 
 1. Open the **Monitors** tab and press **Refresh**.
-2. Each detected monitor shows its name, id and current input (VCP `0x60`).
-3. Press **Read capabilities** and open the **Capabilities** section. Look for
-   the `vcp(...)` entry for feature `60`. Its list of values shows which inputs
-   the monitor accepts.
-4. With the monitor showing **this** computer, note the "Current input" value.
-   That is this machine's input code.
-5. Do the same from the other computer to get its code, or try the typical
-   values (15 = DP 1, 16 = DP 2, 17 = HDMI 1, 18 = HDMI 2).
-6. Enter both numbers in "This machine input" and "Other machine input" and press
+2. Press **Read capabilities** and open the **Capabilities** section. Find
+   `60(` inside `vcp(...)`. The hex values listed there are the inputs the
+   monitor accepts, for example `60(0F 11 12)`.
+3. With the monitor showing **this** computer, note "Current input". That is
+   this machine's input value.
+4. Set "This machine input" to it and "Other machine input" to the input the
+   other computer is plugged into. Typical values: `0x0F` DP 1, `0x10` DP 2,
+   `0x11` HDMI 1, `0x12` HDMI 2.
+5. Try **→ other machine** and **→ this machine** to confirm, then press
    **Save config**.
 
-## Switching
+Each machine stores values from its own point of view, so the laptop's "this
+machine" value is the PC's "other machine" value.
 
-- **→ other machine** sets the monitor to the other machine's input.
-- **→ this machine** sets it back.
-- **All → other machine** and **All → this machine** do every monitor at once.
+## 2. Pair the machines
 
-Run the app on both computers so each can send the "switch back" command.
+Open the **Link** tab on both machines.
+
+1. Each machine shows **This machine's fingerprint**. Press **Copy** and get it
+   to the other machine (a chat message to yourself works).
+2. Paste it into **Other machine's fingerprint** on the other side.
+3. Press **Save config**.
+
+A machine only accepts a connection from the certificate whose fingerprint you
+pasted. To re-pair (for example after reinstalling), delete
+`%APPDATA%\DeskBridge\identity-*.der` and exchange fingerprints again.
+
+## 3. Connect
+
+- **Laptop (receives input):** role **Client**, then **Start**. It waits on
+  port 45454. Allow it through Windows Firewall when asked (Private networks).
+- **PC (keyboard and mouse plugged in):** role **Host**, enter the laptop's IP
+  address (`ipconfig` on the laptop shows it), then **Start**.
+
+The status dot turns green on both when they are connected.
+
+## 4. Switch
+
+- Press **Scroll Lock** on the PC to send keyboard and mouse to the laptop.
+  Press it again to take them back. The **Switch to other machine** button on
+  the Link tab does the same.
+- With **Switch monitor inputs** on, the monitors follow automatically.
+- With **Sync clipboard** on, copied text goes along on every switch.
+- **Screen-edge switching** (Host only): set the edge where the laptop "sits".
+  Pushing the cursor off that edge switches to the laptop, and pushing it off
+  the opposite edge on the laptop switches back. It is off by default, because
+  with shared monitors it is easy to trigger by accident.
+
+### Safety nets
+
+- Scroll Lock is handled inside the input hook, so it brings input back to the
+  PC even if the link or the rest of the app is stuck.
+- If the link drops, input returns to the PC, every held key on the laptop is
+  released, and the monitors are switched back to the PC.
 
 ## Config file
 
-`deskbridge.json`, in the folder you run the app from:
+`%APPDATA%\DeskBridge\deskbridge.json`:
 
 ```json
 {
   "role": "Host",
   "peer_addr": "192.168.1.50",
   "port": 45454,
+  "peer_fingerprint": "AB:CD:...",
+  "machine_name": "DESKTOP-PC",
+  "edge": "None",
+  "switch_monitors": true,
+  "sync_clipboard": true,
   "profiles": {
     "<monitor id>": { "local": 15, "remote": 17 }
   }
 }
 ```
 
-`role` is `Host` or `Client`. `peer_addr` and `port` are saved but unused until
-the keyboard and mouse link exists.
+`edge` is one of `None`, `Left`, `Right`, `Top`, `Bottom`.
 
 ## Troubleshooting
 
@@ -63,21 +107,32 @@ the keyboard and mouse link exists.
 
 **"Input source not readable"**
 - DDC/CI is off, the monitor does not support reading `0x60`, or the monitor is
-  currently showing the other machine.
+  showing the other machine.
 
 **Setting an input does nothing**
-- The monitor may not accept that value. Read the capabilities string and use a
-  value it lists.
-- Some monitors ignore DDC commands unless the target input is active or has a
-  signal.
+- Use a value listed in the capabilities string.
+- Some monitors ignore DDC commands unless the target input has a signal.
+
+**Host stays on "Connecting"**
+- Check the laptop's IP and that it says "Waiting for the host".
+- Allow DeskBridge in Windows Firewall on the laptop, or add an inbound rule for
+  TCP port 45454.
+- The Log tab shows the exact error.
+
+**"rejected connection" or "does not match the paired fingerprint"**
+- The fingerprints were pasted on the wrong side or are out of date. Copy them
+  again on both machines.
+
+**Keys or clicks do nothing in some windows on the laptop**
+- Windows blocks injected input into elevated (administrator) windows, UAC
+  prompts and the lock screen. Use the laptop's own keyboard there.
 
 **Windows rearranges windows after a switch**
-- Windows can treat a monitor with no signal as disconnected. Try keeping the
-  monitors awake, or test whether the monitor keeps its signal on the other input.
+- Windows can treat a monitor with no signal as disconnected. Note it in an
+  issue; it is on the roadmap.
 
 **Windows Defender or SmartScreen warns about the exe**
-- Unsigned self-built binaries trigger this. Build it yourself and run it from
-  the build folder.
+- Unsigned builds trigger this. Build it yourself, or choose "Run anyway".
 
 **Work laptop**
 - Ask IT before running it. Apps that capture and inject input can be flagged by

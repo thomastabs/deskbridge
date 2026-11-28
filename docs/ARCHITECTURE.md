@@ -1,98 +1,135 @@
 # Architecture
 
-DeskBridge runs the same binary on both computers. One is the **Host** (the
-keyboard and mouse are plugged into it) and the other is the **Client**.
+DeskBridge runs the same binary on both computers. The **Host** has the
+keyboard and mouse plugged in; the **Client** receives forwarded input.
 
 ```mermaid
 flowchart LR
     subgraph Host["Host (PC)"]
-        HG[GUI] --> HM[Monitor worker]
-        HC[Input capture] --> HN[Link]
+        HH[Input hooks] --> HC[Controller]
+        HG[GUI] --> HC
+        HC --> HL[Link]
+        HC --> HM[Monitor worker]
     end
     subgraph Client["Client (laptop)"]
-        CN[Link] --> CI[Input injection]
-        CG[GUI] --> CM[Monitor worker]
+        CL[Link] --> CC[Controller]
+        CG[GUI] --> CC
+        CC --> CI[SendInput]
+        CC --> CM[Monitor worker]
     end
-    HN <-->|TCP + mutual TLS| CN
-    HM -->|DDC/CI over the video cable| MON1[(Monitors)]
-    CM -->|DDC/CI over the video cable| MON1
+    HL <-->|TLS 1.3, mutual auth, pinned| CL
+    HM -->|DDC/CI| MON[(Monitors)]
+    CM -->|DDC/CI| MON
 ```
 
 ## Modules
 
-| File | Responsibility | State |
-|---|---|---|
-| `src/main.rs` | Window setup, starts the eframe app | Done |
-| `src/app.rs` | egui UI: Monitors, Link and Log tabs | Done |
-| `src/monitor.rs` | DDC/CI worker thread | Done |
-| `src/config.rs` | Settings in `deskbridge.json` | Done |
-| `src/protocol.rs` | Messages between the two agents | Defined, unused |
-| `src/input.rs` | Capture/inject traits | Stubs only |
+| File | Responsibility |
+|---|---|
+| `src/main.rs` | Window setup, starts the eframe app |
+| `src/app.rs` | egui UI: Monitors, Link and Log tabs |
+| `src/core.rs` | Controller: who has the keyboard, switching, link and capture lifecycle |
+| `src/link.rs` | TLS connection: listen/connect, handshake, heartbeat, reconnect |
+| `src/tls.rs` | rustls configs and the pinned-fingerprint verifier |
+| `src/identity.rs` | Self-signed certificate, fingerprints, data folder |
+| `src/protocol.rs` | Messages between the two machines |
+| `src/input/windows.rs` | Low-level hooks (capture) and `SendInput` (injection) |
+| `src/input/geometry.rs` | Screen-edge maths, platform independent and unit tested |
+| `src/input/unsupported.rs` | Stubs so the app builds on other platforms |
+| `src/monitor.rs` | DDC/CI worker thread |
+| `src/config.rs` | Settings in `%APPDATA%\DeskBridge\deskbridge.json` |
 
-## Threads and data flow
+## Threads
 
-- **GUI thread:** egui draws the UI and never blocks. It sends `Cmd` values to
-  the monitor worker and polls `Event` values every frame.
-- **Monitor worker:** owns every `Display` handle. DDC/CI calls can take
-  hundreds of milliseconds and the handles may not be `Send`, so they are created
-  and used on this one thread. The worker calls `request_repaint` after each
-  event so the UI updates promptly.
-- **Planned: input capture thread** (host) running a Windows message loop for the
-  low-level hooks, and a **link thread** per connection.
+- **GUI thread:** egui. Never blocks; polls channels every frame.
+- **Controller (`deskbridge-core`):** a single thread that owns all state and
+  handles GUI commands, link events and hook events in order. It is separate
+  from the GUI so switching works while the window is minimised.
+- **Link (`deskbridge-link`):** a single-threaded tokio runtime with one TLS
+  connection. Messages to send arrive on an unbounded channel; received
+  messages are passed to the controller through a callback.
+- **Hooks (`deskbridge-hooks`, host only):** installs `WH_KEYBOARD_LL` and
+  `WH_MOUSE_LL` and runs the message loop they need. The hook procedures only
+  read atomics and push events to a channel, so they return quickly (Windows
+  removes hooks that are too slow).
+- **Monitor worker:** owns every DDC `Display` handle, since DDC calls are slow
+  and the handles may not be `Send`.
 
-## Monitor switching model
+## Switching sequence
 
-A monitor can be asked to change input over the cable it is currently showing.
-So the machine that is currently on screen sends the "switch away" command:
+Host to client (hotkey or screen edge):
 
-1. Host is on screen. The user switches to the client. The host tells each
-   monitor to select the client's input (`Cmd::SetInput` with the `remote` value).
-2. Going back, the client sends the same command with the host's input value.
+1. The hook sees Scroll Lock (or the cursor reaching the configured edge) and
+   tells the controller.
+2. The controller turns on forwarding: the hooks swallow local input, and the
+   cursor is parked in the middle of the desktop so relative movement never
+   gets stuck at a border.
+3. It sends the clipboard text, then `Enter { edge, pos }`.
+4. While its own signal is still on screen, it switches every monitor to the
+   client's input over DDC.
+5. The client places its cursor on the matching edge and starts injecting.
 
-Whether a monitor accepts DDC commands arriving on an input that is not
-currently displayed varies by model. If it does, the host alone can drive both
-directions and the client needs no software. This is something to test on the
-actual monitors (see [USAGE.md](USAGE.md)).
+Client back to host:
 
-Input values are VCP feature `0x60`. Typical MCCS values are 15 (DisplayPort 1),
-16 (DisplayPort 2), 17 (HDMI 1) and 18 (HDMI 2), but monitors deviate, so the
-values are stored per monitor in `InputProfile { local, remote }`.
+- **Hotkey on the host:** forwarding stops inside the hook immediately (a
+  fail-safe that works even if the controller is busy). The host sends
+  `Leave`, the client releases held keys, sends its clipboard and switches the
+  monitors back to the host's input.
+- **Screen edge on the client:** the client detects the cursor pushing past the
+  edge, releases held keys, sends `Leave { pos }` and switches the monitors.
+  The host puts its cursor at the matching point.
+- In both cases the host also retries switching the monitors itself 1.5 s
+  later, in case the client could not. Some monitors accept DDC from an input
+  that is not on screen.
 
-## Wire protocol (planned)
+If the link drops, both sides undo remote mode: the host gets its input back
+and the client releases every held key and switches the monitors to the host.
 
-Newline-delimited JSON over one persistent TCP connection (`src/protocol.rs`).
+## Wire protocol
 
-- `Hello`: version and machine name
-- `KeyEvent`: **scan codes**, so different keyboard layouts do not mangle keys
-- `MouseMove` (relative deltas), `MouseButton`, `MouseWheel`
-- `Enter` / `Leave`: who owns the keyboard and mouse
-- `Clipboard`, `SwitchMonitors`, `Heartbeat`
+Newline-delimited JSON over the TLS stream (`src/protocol.rs`).
 
-JSON is easy to debug. If latency becomes a problem, switch to a binary format.
+- `Hello { version, name }` first, in both directions. A version mismatch ends
+  the session with a message in the Log tab.
+- `KeyEvent`: **scan codes** plus the extended flag, so keyboard layouts can
+  differ between machines.
+- `MouseMove` (relative pixels), `MouseButton`, `MouseWheel` (120 per notch).
+- `Enter { edge, pos }`, `Leave { pos }`: who owns the keyboard and mouse.
+- `Clipboard { text }` (up to 1 MB), `SwitchMonitors`, `Heartbeat` (every
+  second; 5 seconds of silence ends the session).
 
-## Input capture and injection (planned, Windows)
+## Input capture and injection (Windows)
 
-- Capture with `SetWindowsHookExW` (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`). While input
-  is forwarded, the hook returns 1 so the event is swallowed locally.
-- Inject with `SendInput` using `KEYEVENTF_SCANCODE`.
-- Release every held key and button when the connection drops, and provide a
-  local panic hotkey that always returns input to the host.
+- Capture: `SetWindowsHookExW` with `WH_KEYBOARD_LL` and `WH_MOUSE_LL`. Events
+  flagged as injected are ignored, so the app never captures its own output.
+- Injection: `SendInput` with `KEYEVENTF_SCANCODE`. Mouse moves use absolute
+  virtual-desktop coordinates, so the client's pointer acceleration is not
+  applied a second time.
+- Held keys and buttons are tracked and released on switch or disconnect.
 - Limits: injected input cannot reach elevated windows, UAC prompts or the lock
-  screen unless the agent runs elevated. `Ctrl+Alt+Del` cannot be sent.
+  screen unless DeskBridge runs elevated. `Ctrl+Alt+Del` cannot be sent.
 
 ## Security model
 
-- The link carries every keystroke. It must use mutual TLS with pinned
-  certificates, paired once by confirming a fingerprint on both machines.
-- No plaintext mode will be shipped as a default.
-- The app only listens on the configured port, and only accepts the paired peer.
+- Each machine generates a self-signed certificate on first run
+  (`%APPDATA%\DeskBridge\identity-*.der`).
+- Pairing is done by copying each machine's SHA-256 fingerprint to the other.
+- TLS 1.3 only, with mutual authentication. Each side's verifier accepts
+  exactly one certificate: the pinned fingerprint. Chains, names and dates are
+  not used, which is the same trust model as SSH host keys.
+- There is no plaintext mode. The client only listens on the configured port.
+- The private key is stored unencrypted in the user's profile. Anyone with
+  access to that profile could impersonate the machine.
 
 ## Key decisions
 
 | Decision | Reason |
 |---|---|
-| Rust + egui | Single small binary, no runtime to install on the laptop |
-| `ddc-hi` crate for DDC | Avoids hand-written `dxva2` unsafe code for the first milestone |
-| Dedicated monitor worker thread | DDC is slow, and handles may not be `Send` |
-| Scan codes over virtual keys | Works across layouts and with remapped keys |
-| Config as JSON next to the exe | Simple, easy to inspect and back up |
+| Rust + egui | One small binary, no runtime to install on the laptop |
+| `ddc-hi` for DDC | Avoids hand-written `dxva2` code |
+| `windows-sys` for hooks and `SendInput` | Thin, stable bindings |
+| tokio + rustls (ring) | Async TLS that splits cleanly into read and write halves; ring builds without extra tools |
+| Fingerprint pinning instead of a CA | Two machines, set up once by the same person |
+| Controller on its own thread | Switching must not depend on the window repainting |
+| Scroll Lock as the hotkey | Rarely used, and easy to handle as a fail-safe in the hook |
+| Edge switching off by default | With shared monitors, screen edges are easy to hit by accident |
