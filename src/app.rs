@@ -276,14 +276,20 @@ impl App {
             if ui.button("Refresh").clicked() {
                 let _ = self.mon_tx.send(Cmd::Refresh);
             }
-            if ui.button("Switch ticked monitors to other machine").clicked() {
+            if ui
+                .button("Switch ticked monitors to other machine")
+                .clicked()
+            {
                 let _ = self.mon_tx.send(Cmd::SwitchAll {
                     to_remote: true,
                     plan: self.cfg.switch_plan(),
                     quiet: false,
                 });
             }
-            if ui.button("Switch ticked monitors to this machine").clicked() {
+            if ui
+                .button("Switch ticked monitors to this machine")
+                .clicked()
+            {
                 let _ = self.mon_tx.send(Cmd::SwitchAll {
                     to_remote: false,
                     plan: self.cfg.switch_plan(),
