@@ -1,4 +1,4 @@
-//! Stand-ins for platforms without an input backend yet.
+//! Stand-ins for platforms without an input backend yet, and for tests.
 #![allow(dead_code)]
 
 use super::geometry::Rect;
