@@ -9,7 +9,8 @@ to swap. Windows stay where they were, and copied text and files come along.
 
 ## Status
 
-Unit tests, a TLS loopback test and a file-transfer round trip pass in CI.
+Unit tests and end-to-end tests (a PC driving two laptops over loopback TLS:
+switching, monitor plans, dropped links, files both ways) pass in CI.
 DDC/CI input switching has been confirmed on an AOC 24G4ZR and a Lenovo
 ThinkVision E24-29, and the link between a PC and a laptop works.
 
@@ -35,7 +36,7 @@ ThinkVision E24-29, and the link between a PC and a laptop works.
 | Configurable hotkey and a shortcut per machine | Implemented (0.5) |
 | Layout editor for screen edges | Implemented (0.5) |
 | Window positions restored when the monitors come back | Implemented (0.5) |
-| File transfer: send, drop on the window, copy and paste across | Implemented (0.5) |
+| File transfer from the app: send or drop files and folders | Implemented (0.5) |
 | Administrator mode (admin windows); log file; Portuguese interface | Implemented (0.5) |
 | UAC prompts and the lock screen (needs a SYSTEM service) | Not planned for now |
 

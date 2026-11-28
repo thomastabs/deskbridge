@@ -1,4 +1,4 @@
-//! Stand-ins for platforms without an input backend yet.
+//! Stand-ins for platforms without an input backend yet, and for tests.
 #![allow(dead_code)]
 
 use super::geometry::Rect;
@@ -8,8 +8,15 @@ use crate::protocol::{Edge, Message};
 pub struct Capture;
 
 impl Capture {
+    #[cfg(not(test))]
     pub fn start(_config: CaptureConfig, _sink: CaptureSink) -> anyhow::Result<Capture> {
         anyhow::bail!("keyboard and mouse capture is only implemented on Windows")
+    }
+
+    /// Tests drive the controller without real hooks.
+    #[cfg(test)]
+    pub fn start(_config: CaptureConfig, _sink: CaptureSink) -> anyhow::Result<Capture> {
+        Ok(Capture)
     }
 
     pub fn set_forwarding(&self, _on: bool) {}

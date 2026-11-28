@@ -34,8 +34,8 @@ also in the app (Help tab).
   back. Machines under **Hotkey only** have no edge.
 - **Buttons**: **Use keyboard and mouse here** on a machine, or **Switch
   machines** in the tray menu.
-- **Clipboard**: copied text, and copied files up to the size limit in
-  Settings, go with you on every switch.
+- **Clipboard**: copied text goes with you on every switch. Files are sent
+  from the Files tab (below).
 - If a connection drops, keyboard and mouse come back to this PC, keys held on
   the other machine are released, and the monitors are sent back.
 
@@ -67,8 +67,7 @@ are only restored when DeskBridge runs as administrator too.
 
 - **Files** tab: **Send files...** or **Send a folder...**, or drop files on the
   DeskBridge window. Pick the machine under **Send to**.
-- **Copy and switch**: copy files in Explorer, switch machines and paste. Files
-  up to the limit in Settings (512 MB by default) go automatically.
+- The **Files** tab shows **(1)**, **(2)**... when files arrive.
 - Received files are saved in **Downloads\DeskBridge**. **Open received files**
   opens that folder. Files with the same name get "(2)", "(3)"...
 - Transfers show progress and can be cancelled. They travel over the same
@@ -90,8 +89,7 @@ are only restored when DeskBridge runs as administrator too.
 
 - **Link**: the state of each connection, **Start**, **Stop** and **Restart**.
 - **This machine**: role, name and port, and the switch hotkey.
-- **When switching**: monitors, window positions, clipboard and the size limit
-  for copied files.
+- **When switching**: monitors, window positions and clipboard text.
 - **Startup**: start the link when DeskBridge opens; start with Windows.
 - **Administrator mode**: see below.
 - **Language**: English or Portuguese, or the same as Windows.

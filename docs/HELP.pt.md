@@ -34,8 +34,8 @@ outra máquina. Este guia também está na aplicação (separador Ajuda).
   máquina, a margem oposta volta. As máquinas em **Só atalho** não têm margem.
 - **Botões**: **Usar o teclado e o rato aqui** numa máquina, ou **Mudar de
   máquina** no menu do ícone.
-- **Área de transferência**: o texto copiado, e os ficheiros copiados até ao
-  limite das Definições, vão consigo em cada mudança.
+- **Área de transferência**: o texto copiado vai consigo em cada mudança. Os
+  ficheiros são enviados no separador Ficheiros (abaixo).
 - Se uma ligação cair, o teclado e o rato voltam a este PC, as teclas premidas
   na outra máquina são libertadas e os monitores voltam.
 
@@ -68,8 +68,7 @@ administrador só são repostas se o DeskBridge também correr como administrado
 - Separador **Ficheiros**: **Enviar ficheiros...** ou **Enviar uma pasta...**,
   ou largue ficheiros na janela do DeskBridge. Escolha a máquina em **Enviar
   para**.
-- **Copiar e mudar**: copie ficheiros no Explorador, mude de máquina e cole. Os
-  ficheiros até ao limite das Definições (512 MB por omissão) vão sozinhos.
+- O separador **Ficheiros** mostra **(1)**, **(2)**... quando chegam ficheiros.
 - Os ficheiros recebidos ficam em **Transferências\DeskBridge** (a pasta
   Downloads). **Abrir ficheiros recebidos** abre essa pasta. Ficheiros com o
   mesmo nome recebem "(2)", "(3)"...
@@ -94,8 +93,8 @@ administrador só são repostas se o DeskBridge também correr como administrado
 
 - **Ligação**: o estado de cada ligação, **Iniciar**, **Parar** e **Reiniciar**.
 - **Esta máquina**: função, nome, porta e o atalho para mudar.
-- **Ao mudar**: monitores, posição das janelas, área de transferência e o
-  limite para ficheiros copiados.
+- **Ao mudar**: monitores, posição das janelas e texto da área de
+  transferência.
 - **Arranque**: iniciar a ligação ao abrir; iniciar com o Windows.
 - **Modo de administrador**: ver abaixo.
 - **Idioma**: inglês ou português, ou igual ao Windows.

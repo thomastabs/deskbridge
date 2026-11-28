@@ -5,17 +5,19 @@
 //! monitor control) still builds and runs there.
 
 // Used by the Windows backend and by tests; other platforms only need part of it.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(any(not(windows), test), allow(dead_code))]
 pub mod geometry;
 
-#[cfg(windows)]
+// Tests use the stub backend everywhere: the real hooks are process-wide
+// and would clash between tests running in parallel.
+#[cfg(all(windows, not(test)))]
 mod windows;
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub use self::windows::{lock_workstation, virtual_screen, warp_cursor, Capture, Injector};
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 mod unsupported;
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 pub use self::unsupported::{lock_workstation, virtual_screen, warp_cursor, Capture, Injector};
 
 use crate::config::Hotkey;
@@ -31,7 +33,7 @@ pub enum HotkeyAction {
 }
 
 /// What the host-side capture reports to the controller.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(any(not(windows), test), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub enum CaptureEvent {
     /// A keyboard or mouse event to forward while in remote mode.
@@ -52,7 +54,7 @@ pub struct CaptureConfig {
 }
 
 /// Modifier bits, tracked by the hook from left/right key events.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(any(not(windows), test), allow(dead_code))]
 pub mod mods {
     pub const CTRL: u8 = 1;
     pub const ALT: u8 = 2;
@@ -79,7 +81,7 @@ pub mod mods {
 }
 
 /// The action for a key press with the given held modifiers, if any.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(any(not(windows), test), allow(dead_code))]
 pub fn match_hotkey(hotkeys: &[(Hotkey, HotkeyAction)], vk: u32, held: u8) -> Option<HotkeyAction> {
     hotkeys
         .iter()

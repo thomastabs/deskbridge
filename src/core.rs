@@ -89,6 +89,17 @@ impl Core {
         monitors: Sender<monitor::Cmd>,
         ui: impl Fn(UiEvent) + Send + Sync + 'static,
     ) -> Core {
+        Self::spawn_with_inbox(identity, cfg, monitors, files::inbox(), ui)
+    }
+
+    /// `spawn`, saving received files in `inbox`.
+    pub fn spawn_with_inbox(
+        identity: Arc<Identity>,
+        cfg: Config,
+        monitors: Sender<monitor::Cmd>,
+        inbox: PathBuf,
+        ui: impl Fn(UiEvent) + Send + Sync + 'static,
+    ) -> Core {
         let (tx, rx) = mpsc::channel::<Event>();
         let self_tx = tx.clone();
         let ui: Arc<dyn Fn(UiEvent) + Send + Sync> = Arc::new(ui);
@@ -114,8 +125,7 @@ impl Core {
                     leave_edge: Edge::None,
                     return_plan: Vec::new(),
                     snapshot: None,
-                    transfers: Transfers::new(report),
-                    clip_files: Vec::new(),
+                    transfers: Transfers::new(report, inbox),
                 };
                 for ev in rx {
                     c.handle(ev);
@@ -152,8 +162,6 @@ struct Controller {
     /// Window positions saved before this machine's monitors went away.
     snapshot: Option<Snapshot>,
     transfers: Transfers,
-    /// Clipboard file list last sent or received, so it is not sent twice.
-    clip_files: Vec<PathBuf>,
 }
 
 impl Controller {
@@ -241,7 +249,7 @@ impl Controller {
                     human_size(files::total_size(&items)),
                     self.cfg.machine_name(&peer)
                 ));
-                self.send_files(&peer, items, false);
+                self.send_files(&peer, items);
             }
             CoreCmd::CancelTransfer(id) => {
                 let links = &self.links;
@@ -510,41 +518,15 @@ impl Controller {
 
     // ---------------------------------------------------------- clipboard
 
-    /// Copies this machine's clipboard to `key`'s machine: text always,
-    /// copied files when they fit the size limit.
-    fn share_clipboard(&mut self, key: &str, peer: &str) {
+    /// Copies this machine's clipboard text to `key`'s machine. Files are
+    /// sent from the Files tab instead.
+    fn share_clipboard(&mut self, key: &str) {
         if !self.cfg.sync_clipboard {
             return;
         }
         let Ok(mut cb) = arboard::Clipboard::new() else {
             return;
         };
-        let list = cb.get().file_list().unwrap_or_default();
-        if !list.is_empty() {
-            if list == self.clip_files {
-                return;
-            }
-            self.clip_files = list.clone();
-            let items = files::expand(&list);
-            let size = files::total_size(&items);
-            let max = self.cfg.clipboard_files_max_mb.saturating_mul(1024 * 1024);
-            if size > max {
-                self.log(format!(
-                    "copied files are {} (limit {} MB): use Send files instead",
-                    human_size(size),
-                    self.cfg.clipboard_files_max_mb
-                ));
-                return;
-            }
-            self.log(format!(
-                "copying {} file(s) ({}) to {}",
-                items.len(),
-                human_size(size),
-                self.cfg.machine_name(peer)
-            ));
-            self.send_files(peer, items, true);
-            return;
-        }
         if let Ok(text) = cb.get_text() {
             if !text.is_empty() && text.len() <= MAX_CLIPBOARD_BYTES {
                 self.send_to(key, Message::Clipboard { text });
@@ -562,12 +544,12 @@ impl Controller {
         }
     }
 
-    fn send_files(&mut self, peer: &str, items: Vec<files::Item>, paste: bool) {
+    fn send_files(&mut self, peer: &str, items: Vec<files::Item>) {
         let key = self.link_key(peer);
         let Some(link) = self.links.get(&key) else {
             return;
         };
-        self.transfers.send(peer, items, paste, link.sender());
+        self.transfers.send(peer, items, link.sender());
     }
 
     // ---------------------------------------------------------- host side
@@ -704,7 +686,7 @@ impl Controller {
         match &new {
             Some(n) => {
                 if old.is_none() {
-                    self.share_clipboard(n, n);
+                    self.share_clipboard(n);
                 }
                 if let Some(c) = &self.capture {
                     c.set_forwarding(true);
@@ -786,23 +768,22 @@ impl Controller {
             | Message::FileAck { .. }
             | Message::FileCancel { .. }) => {
                 let link = self.links.get(&key);
-                let pasted = self.transfers.on_message(&peer, m, |r| {
+                let saved = self.transfers.on_message(&peer, m, |r| {
                     if let Some(l) = link {
                         l.send(r);
                     }
                 });
-                if let Some(paths) = pasted {
+                if let Some(paths) = saved {
+                    let names: Vec<String> = paths
+                        .iter()
+                        .filter_map(|p| p.file_name())
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .collect();
                     self.log(format!(
-                        "received {} item(s) from {}; they are on the clipboard",
-                        paths.len(),
-                        self.cfg.machine_name(&peer)
+                        "received from {}: {}",
+                        self.cfg.machine_name(&peer),
+                        names.join(", ")
                     ));
-                    let ok = arboard::Clipboard::new()
-                        .and_then(|mut c| c.set().file_list(&paths))
-                        .is_ok();
-                    if ok {
-                        self.clip_files = paths;
-                    }
                 }
             }
             m => match self.cfg.role {
@@ -843,7 +824,7 @@ impl Controller {
                 if self.driven_by.take().is_some() {
                     self.injector.release_all();
                     (self.ui)(UiEvent::Active(None));
-                    self.share_clipboard(LISTENER, &peer);
+                    self.share_clipboard(LISTENER);
                     self.log("keyboard and mouse: back to the PC");
                 }
                 // The monitors show this machine, so it switches them.
@@ -862,7 +843,7 @@ impl Controller {
                     self.injector.release_all();
                     self.driven_by = None;
                     (self.ui)(UiEvent::Active(None));
-                    self.share_clipboard(LISTENER, &peer);
+                    self.share_clipboard(LISTENER);
                     self.send_to(
                         LISTENER,
                         Message::Leave {
@@ -894,5 +875,297 @@ pub fn human_size(bytes: u64) -> String {
         format!("{:.0} KB", b / 1024.0)
     } else {
         format!("{bytes} B")
+    }
+}
+
+/// End-to-end: real controllers talking over loopback TLS, with the input
+/// hooks stubbed and the monitor worker replaced by a channel.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{InputProfile, Machine};
+    use crate::files::TransferState;
+    use std::sync::mpsc::Receiver;
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    const WAIT: Duration = Duration::from_secs(15);
+
+    struct Node {
+        core: Core,
+        ui: Receiver<UiEvent>,
+        mon: Receiver<monitor::Cmd>,
+        fp: String,
+    }
+
+    impl Node {
+        /// Waits for a UI event `f` accepts, skipping others.
+        fn wait_ui<T>(&self, what: &str, mut f: impl FnMut(&UiEvent) -> Option<T>) -> T {
+            let end = Instant::now() + WAIT;
+            while Instant::now() < end {
+                if let Ok(ev) = self.ui.recv_timeout(Duration::from_millis(50)) {
+                    if let Some(t) = f(&ev) {
+                        return t;
+                    }
+                }
+            }
+            panic!("timed out waiting for {what}");
+        }
+
+        fn wait_active(&self, want: Option<&str>) {
+            let want = want.map(str::to_string);
+            self.wait_ui(&format!("Active({want:?})"), |e| match e {
+                UiEvent::Active(a) if *a == want => Some(()),
+                _ => None,
+            });
+        }
+
+        /// The next monitor plan this machine applies.
+        fn next_plan(&self) -> (Plan, bool) {
+            match self.mon.recv_timeout(WAIT) {
+                Ok(monitor::Cmd::Apply { plan, quiet }) => (plan, quiet),
+                Ok(other) => panic!("unexpected monitor command {other:?}"),
+                Err(_) => panic!("no monitor plan"),
+            }
+        }
+
+        fn no_plan(&self) {
+            if let Ok(c) = self.mon.recv_timeout(Duration::from_millis(300)) {
+                panic!("unexpected monitor command {c:?}");
+            }
+        }
+    }
+
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    fn spawn(id: Arc<Identity>, cfg: Config, inbox: PathBuf) -> Node {
+        let (ui_tx, ui) = mpsc::channel();
+        let (mon_tx, mon) = mpsc::channel();
+        let fp = identity::normalize(&id.fingerprint);
+        let ui_tx = Mutex::new(ui_tx);
+        let core = Core::spawn_with_inbox(id, cfg, mon_tx, inbox, move |e| {
+            let _ = ui_tx.lock().unwrap().send(e);
+        });
+        Node { core, ui, mon, fp }
+    }
+
+    fn base_cfg(role: Role, name: &str) -> Config {
+        Config {
+            role,
+            machine_name: name.into(),
+            sync_clipboard: false,
+            restore_windows: false,
+            switch_monitors: true,
+            ..Config::default()
+        }
+    }
+
+    /// A PC driving two laptops. MON is wired to all three; MON2 only to
+    /// the PC and laptop 1.
+    struct Desk {
+        host: Node,
+        l1: Node,
+        l2: Node,
+        dir: PathBuf,
+    }
+
+    fn desk(tag: &str) -> Desk {
+        let dir = std::env::temp_dir().join(format!("db-core-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id = |n: &str| Arc::new(identity::load_or_create(&dir.join(n)).unwrap());
+        let (hid, id1, id2) = (id("host"), id("l1"), id("l2"));
+        let (p1, p2) = (free_port(), free_port());
+        let fp = |i: &Identity| identity::normalize(&i.fingerprint);
+
+        let mut host = base_cfg(Role::Host, "PC");
+        for (name, port, i) in [("L1", p1, &id1), ("L2", p2, &id2)] {
+            host.machines.push(Machine {
+                name: name.into(),
+                address: "127.0.0.1".into(),
+                port,
+                fingerprint: fp(i),
+                ..Machine::default()
+            });
+        }
+        let mut mon = InputProfile {
+            local: 0x0F,
+            enabled: true,
+            ..InputProfile::default()
+        };
+        mon.set_input_for(&fp(&id1), 0x11);
+        mon.set_input_for(&fp(&id2), 0x12);
+        let mut mon2 = InputProfile {
+            local: 0x0F,
+            enabled: true,
+            ..InputProfile::default()
+        };
+        mon2.set_input_for(&fp(&id1), 0x10);
+        host.profiles.insert("MON".into(), mon);
+        host.profiles.insert("MON2".into(), mon2);
+        host.monitor_order = vec!["MON".into(), "MON2".into()];
+
+        let client = |name: &str, port| {
+            let mut c = base_cfg(Role::Client, name);
+            c.port = port;
+            c.machines.push(Machine {
+                name: "PC".into(),
+                fingerprint: fp(&hid),
+                ..Machine::default()
+            });
+            c
+        };
+        let l1 = spawn(id1, client("L1", p1), dir.join("in-l1"));
+        let l2 = spawn(id2, client("L2", p2), dir.join("in-l2"));
+        let host = spawn(hid, host, dir.join("in-host"));
+        for n in [&l1, &l2, &host] {
+            n.core.send(CoreCmd::Start);
+        }
+        let mut pending = vec![l1.fp.clone(), l2.fp.clone()];
+        host.wait_ui("host connected to both", |e| {
+            if let UiEvent::Status { key, status } = e {
+                if status.is_connected() {
+                    pending.retain(|p| p != key);
+                }
+            }
+            pending.is_empty().then_some(())
+        });
+        for l in [&l1, &l2] {
+            l.wait_ui("laptop connected", |e| match e {
+                UiEvent::Status { status, .. } if status.is_connected() => Some(()),
+                _ => None,
+            });
+        }
+        Desk { host, l1, l2, dir }
+    }
+
+    fn plan(items: &[(&str, u16)]) -> Plan {
+        items.iter().map(|(k, v)| (k.to_string(), *v)).collect()
+    }
+
+    #[test]
+    fn hotkey_cycles_and_the_machine_on_screen_switches_monitors() {
+        let d = desk("cycle");
+        let (h, l1, l2) = (&d.host, &d.l1, &d.l2);
+
+        // PC -> L1: the PC is on screen, so the PC switches both monitors.
+        h.core.send(CoreCmd::Toggle);
+        assert_eq!(
+            h.next_plan(),
+            (plan(&[("MON", 0x11), ("MON2", 0x10)]), false)
+        );
+        h.wait_active(Some(&l1.fp));
+        l1.wait_active(Some(&h.fp));
+
+        // L1 -> L2: L1 is on screen, so L1 switches. MON2 is not wired to
+        // L2 and stays put.
+        h.core.send(CoreCmd::Toggle);
+        assert_eq!(l1.next_plan(), (plan(&[("MON", 0x12)]), false));
+        l1.wait_active(None);
+        l2.wait_active(Some(&h.fp));
+        h.wait_active(Some(&l2.fp));
+        h.no_plan();
+
+        // L2 -> PC: L2 switches, and the PC repeats it quietly as a fallback.
+        h.core.send(CoreCmd::Toggle);
+        assert_eq!(
+            l2.next_plan(),
+            (plan(&[("MON", 0x0F), ("MON2", 0x0F)]), false)
+        );
+        l2.wait_active(None);
+        h.wait_active(None);
+        assert_eq!(
+            h.next_plan(),
+            (plan(&[("MON", 0x0F), ("MON2", 0x0F)]), true)
+        );
+
+        // Straight to a machine and back.
+        h.core.send(CoreCmd::SwitchTo(Some(l2.fp.clone())));
+        assert_eq!(h.next_plan().0, plan(&[("MON", 0x12)]));
+        l2.wait_active(Some(&h.fp));
+        h.core.send(CoreCmd::SwitchTo(Some(l2.fp.clone()))); // already there
+        h.core.send(CoreCmd::SwitchTo(None));
+        assert_eq!(l2.next_plan().0, plan(&[("MON", 0x0F), ("MON2", 0x0F)]));
+        h.wait_active(None);
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+
+    #[test]
+    fn a_dropped_link_gives_everything_back_to_the_pc() {
+        let d = desk("drop");
+        let (h, l1) = (&d.host, &d.l1);
+        h.core.send(CoreCmd::SwitchTo(Some(l1.fp.clone())));
+        let _ = h.next_plan();
+        l1.wait_active(Some(&h.fp));
+
+        l1.core.send(CoreCmd::Stop);
+        // The laptop sends the monitors back with the plan it was given...
+        assert_eq!(
+            l1.next_plan(),
+            (plan(&[("MON", 0x0F), ("MON2", 0x0F)]), true)
+        );
+        l1.wait_active(None);
+        // ...and the PC takes the keyboard back and tries too.
+        h.wait_active(None);
+        assert_eq!(
+            h.next_plan(),
+            (plan(&[("MON", 0x0F), ("MON2", 0x0F)]), true)
+        );
+
+        // The other laptop is unaffected and still reachable.
+        h.core.send(CoreCmd::SwitchTo(Some(d.l2.fp.clone())));
+        d.l2.wait_active(Some(&h.fp));
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+
+    #[test]
+    fn files_go_both_ways_through_the_app() {
+        let d = desk("files");
+        let (h, l2) = (&d.host, &d.l2);
+        let src = d.dir.join("report.txt");
+        let body = "quarterly numbers\n".repeat(20_000); // ~360 KB, several chunks
+        std::fs::write(&src, &body).unwrap();
+
+        h.core.send(CoreCmd::SendFiles {
+            fingerprint: Some(l2.fp.clone()),
+            paths: vec![src.clone()],
+        });
+        let saved = l2.wait_ui("file received", |e| match e {
+            UiEvent::Transfer(p) if p.incoming && p.state == TransferState::Done => p.path.clone(),
+            _ => None,
+        });
+        assert_eq!(saved, d.dir.join("in-l2").join("report.txt"));
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), body);
+        h.wait_ui("sender done", |e| match e {
+            UiEvent::Transfer(p) if !p.incoming && p.state == TransferState::Done => Some(()),
+            _ => None,
+        });
+
+        // Back from the laptop: same name on the PC side, no clash there.
+        l2.core.send(CoreCmd::SendFiles {
+            fingerprint: None,
+            paths: vec![saved],
+        });
+        let back = h.wait_ui("file received on the PC", |e| match e {
+            UiEvent::Transfer(p) if p.incoming && p.state == TransferState::Done => p.path.clone(),
+            _ => None,
+        });
+        assert_eq!(std::fs::read_to_string(back).unwrap(), body);
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+
+    #[test]
+    fn laptops_cannot_take_the_keyboard() {
+        let d = desk("client");
+        d.l1.core.send(CoreCmd::SwitchTo(None));
+        d.l1.core.send(CoreCmd::Toggle);
+        d.l1.no_plan();
+        d.host.no_plan();
+        let _ = std::fs::remove_dir_all(&d.dir);
     }
 }

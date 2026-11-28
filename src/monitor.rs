@@ -26,6 +26,7 @@ pub struct MonitorInfo {
     pub supported_inputs: Vec<u16>,
 }
 
+#[derive(Debug)]
 pub enum Cmd {
     Refresh,
     SetInput {

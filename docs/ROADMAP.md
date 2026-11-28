@@ -53,9 +53,9 @@
 ## Milestone 6: desk comfort (0.5)
 
 - [x] Window positions saved before monitors switch away, restored on return
-- [x] File transfer: send files and folders, drop on the window, copy files and
-      paste on the other machine
-- [ ] Drag a file across the screen edge straight onto the other desktop
+- [x] File transfer from the app: send files and folders, or drop them on the
+      window (0.6: the clipboard carries text only)
+- [x] End-to-end tests: a PC and two laptops over loopback TLS
 
 ## Open questions
 

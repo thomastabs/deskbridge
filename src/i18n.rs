@@ -97,9 +97,7 @@ static PT: &[(&str, &str)] = &[
     ("Connected to {0}", "Ligado a {0}"),
     ("Connected to {0}, DeskBridge {1}", "Ligado a {0}, DeskBridge {1}"),
     ("Connecting to {0}...", "A ligar a {0}..."),
-    ("Copied files up to", "Ficheiros copiados até"),
     ("Copy", "Copiar"),
-    ("Copy the clipboard (text and copied files)", "Copiar a área de transferência (texto e ficheiros copiados)"),
     ("Current input not readable (DDC/CI off, or the monitor is busy switching)", "Não foi possível ler a entrada atual (DDC/CI desligado, ou o monitor está a mudar)"),
     ("DeskBridge is running as administrator.", "O DeskBridge está a correr como administrador."),
     ("Desktop shortcut", "Atalho no ambiente de trabalho"),
@@ -224,10 +222,8 @@ static PT: &[(&str, &str)] = &[
     ("When switching", "Ao mudar"),
     ("Windows blocks typed keys and clicks from reaching windows that run as administrator (Task Manager, installers, admin terminals). Run DeskBridge as administrator on the machine being driven to control those too.", "O Windows impede que teclas e cliques cheguem a janelas que correm como administrador (Gestor de Tarefas, instaladores, terminais de administrador). Corra o DeskBridge como administrador na máquina controlada para as controlar também."),
     ("Windows did not return this monitor's model, so it cannot be configured. Make sure DDC/CI is on in its menu and that it is showing this machine, then press Refresh.", "O Windows não devolveu o modelo deste monitor, por isso não pode ser configurado. Confirme que o DDC/CI está ativo no menu e que está a mostrar esta máquina, e carregue em Atualizar."),
-    ("You can also drop files on this window, or copy files and switch machines: they are pasted on the other side (Settings sets the size limit). Received files are saved in Downloads\\DeskBridge.", "Também pode largar ficheiros nesta janela, ou copiar ficheiros e mudar de máquina: são colados do outro lado (o limite de tamanho está nas Definições). Os ficheiros recebidos ficam em Transferências\\DeskBridge."),
     ("You have the latest version.", "Tem a versão mais recente."),
     ("Your machines", "As suas máquinas"),
-    ("are sent automatically; bigger ones go through the Files tab.", "são enviados automaticamente; os maiores vão pelo separador Ficheiros."),
     ("can be driven", "pode ser controlada"),
     ("connected", "ligada"),
     ("copy it from the other PC's Machines tab", "copie-a do separador Máquinas do outro PC"),
@@ -259,6 +255,9 @@ static PT: &[(&str, &str)] = &[
     ("{0}, port {1}", "{0}, porta {1}"),
     ("{0}. Unidentified monitor", "{0}. Monitor não identificado"),
     ("How to use DeskBridge", "Como usar o DeskBridge"),
+    ("Copy clipboard text", "Copiar o texto da área de transferência"),
+    ("Files are sent from the Files tab, or by dropping them on this window.", "Os ficheiros são enviados no separador Ficheiros, ou largando-os nesta janela."),
+    ("You can also drop files on this window. Received files are saved in Downloads\\DeskBridge. Only text is copied with the clipboard.", "Também pode largar ficheiros nesta janela. Os ficheiros recebidos ficam em Transferências\\DeskBridge. A área de transferência só copia texto."),
     ("Open on GitHub", "Abrir no GitHub"),
     ("Search:", "Pesquisar:"),
     ("e.g. firewall, monitor, files", "ex.: firewall, monitor, ficheiros"),
@@ -282,6 +281,7 @@ mod tests {
             include_str!("app/settings.rs"),
         ];
         let mut missing = Vec::new();
+        let mut used = std::collections::HashSet::new();
         for src in sources {
             for pat in ["tr(", "trf("] {
                 let mut rest = src;
@@ -300,8 +300,9 @@ mod tests {
                     let end = find_end(rest);
                     let key = unescape(&rest[..end]);
                     if !table().contains_key(key.as_str()) {
-                        missing.push(key);
+                        missing.push(key.clone());
                     }
+                    used.insert(key);
                     rest = &rest[end..];
                 }
             }
@@ -309,6 +310,14 @@ mod tests {
         missing.sort();
         missing.dedup();
         assert!(missing.is_empty(), "untranslated: {missing:#?}");
+        let mut stale: Vec<&str> = PT
+            .iter()
+            .map(|(en, _)| *en)
+            .filter(|en| !used.contains(*en))
+            .collect();
+        stale.sort();
+        assert!(stale.is_empty(), "translations no longer used: {stale:#?}");
+        assert_eq!(PT.len(), table().len(), "duplicate English keys");
     }
 
     /// End of a Rust string literal body (handles `\"` and `\` line breaks).
