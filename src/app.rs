@@ -131,14 +131,14 @@ impl App {
             if ui.button("Refresh").clicked() {
                 let _ = self.mon_tx.send(Cmd::Refresh);
             }
-            if ui.button("All → other machine").clicked() {
+            if ui.button("All to other machine").clicked() {
                 let _ = self.mon_tx.send(Cmd::SwitchAll {
                     to_remote: true,
                     profiles: self.cfg.profiles.clone(),
                     quiet: false,
                 });
             }
-            if ui.button("All → this machine").clicked() {
+            if ui.button("All to this machine").clicked() {
                 let _ = self.mon_tx.send(Cmd::SwitchAll {
                     to_remote: false,
                     profiles: self.cfg.profiles.clone(),
@@ -161,53 +161,65 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for m in &self.monitors {
                 let p = self.cfg.profiles.entry(m.id.clone()).or_default();
-                ui.group(|ui| {
-                    ui.strong(&m.name);
-                    ui.weak(format!("id: {}", m.id));
-                    match m.current_input {
-                        Some(v) => ui.label(format!("Current input (VCP 0x60): {v} (0x{v:02X})")),
-                        None => ui.colored_label(
-                            egui::Color32::YELLOW,
-                            "Input source not readable: DDC/CI off, unsupported, or the \
+                ui.push_id(&m.id, |ui| {
+                    ui.group(|ui| {
+                        ui.strong(&m.name);
+                        if !m.supported_inputs.is_empty() {
+                            let list: Vec<String> = m
+                                .supported_inputs
+                                .iter()
+                                .map(|v| format!("0x{v:02X}"))
+                                .collect();
+                            ui.weak(format!("Inputs it accepts: {}", list.join(", ")));
+                        }
+                        match m.current_input {
+                            Some(v) => {
+                                ui.label(format!("Current input (VCP 0x60): {v} (0x{v:02X})"))
+                            }
+                            None => ui.colored_label(
+                                egui::Color32::YELLOW,
+                                "Input source not readable: DDC/CI off, unsupported, or the \
                              monitor is showing the other machine",
-                        ),
-                    };
-                    ui.horizontal(|ui| {
-                        ui.label("This machine input:");
-                        ui.add(
-                            egui::DragValue::new(&mut p.local)
-                                .range(0..=255)
-                                .hexadecimal(2, false, true),
-                        );
-                        ui.label("Other machine input:");
-                        ui.add(
-                            egui::DragValue::new(&mut p.remote)
-                                .range(0..=255)
-                                .hexadecimal(2, false, true),
-                        );
-                    });
-                    ui.horizontal(|ui| {
-                        if ui.button("→ other machine").clicked() {
-                            let _ = self.mon_tx.send(Cmd::SetInput {
-                                id: m.id.clone(),
-                                value: p.remote,
-                            });
-                        }
-                        if ui.button("→ this machine").clicked() {
-                            let _ = self.mon_tx.send(Cmd::SetInput {
-                                id: m.id.clone(),
-                                value: p.local,
-                            });
-                        }
-                        if ui.button("Read capabilities").clicked() {
-                            let _ = self.mon_tx.send(Cmd::ReadCapabilities { id: m.id.clone() });
-                        }
-                    });
-                    if let Some(text) = self.caps.get(&m.id) {
-                        ui.collapsing("Capabilities", |ui| {
-                            ui.monospace(text);
+                            ),
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label("This machine input:");
+                            ui.add(
+                                egui::DragValue::new(&mut p.local)
+                                    .range(0..=255)
+                                    .hexadecimal(2, false, true),
+                            );
+                            ui.label("Other machine input:");
+                            ui.add(
+                                egui::DragValue::new(&mut p.remote)
+                                    .range(0..=255)
+                                    .hexadecimal(2, false, true),
+                            );
                         });
-                    }
+                        ui.horizontal(|ui| {
+                            if ui.button("Switch to other machine").clicked() {
+                                let _ = self.mon_tx.send(Cmd::SetInput {
+                                    id: m.id.clone(),
+                                    value: p.remote,
+                                });
+                            }
+                            if ui.button("Switch to this machine").clicked() {
+                                let _ = self.mon_tx.send(Cmd::SetInput {
+                                    id: m.id.clone(),
+                                    value: p.local,
+                                });
+                            }
+                            if ui.button("Read capabilities").clicked() {
+                                let _ =
+                                    self.mon_tx.send(Cmd::ReadCapabilities { id: m.id.clone() });
+                            }
+                        });
+                        if let Some(text) = self.caps.get(&m.id) {
+                            ui.collapsing("Capabilities", |ui| {
+                                ui.monospace(text);
+                            });
+                        }
+                    })
                 });
             }
         });
@@ -235,13 +247,14 @@ impl App {
                     format!("Waiting for the host on port {port}"),
                 ),
                 LinkStatus::Connecting { addr } => {
-                    (egui::Color32::YELLOW, format!("Connecting to {addr}…"))
+                    (egui::Color32::YELLOW, format!("Connecting to {addr}..."))
                 }
                 LinkStatus::Connected { peer } => {
                     (egui::Color32::GREEN, format!("Connected to {peer}"))
                 }
             };
-            ui.colored_label(color, "●");
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+            ui.painter().circle_filled(rect.center(), 5.0, color);
             ui.strong(text);
         });
         if self.status.is_connected() {

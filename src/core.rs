@@ -300,7 +300,7 @@ impl Controller {
         self.send(Message::Enter { edge, pos });
         // This machine's signal is still on screen, so it flips the monitors.
         self.switch_monitors(true, false, Duration::ZERO);
-        self.log("keyboard and mouse → other machine");
+        self.log("keyboard and mouse: other machine");
     }
 
     /// `pos` is set when the client handed control back through an edge.
@@ -325,7 +325,7 @@ impl Controller {
         // Fallback in case the client could not switch them: some monitors
         // also accept DDC commands from an input that is not on screen.
         self.switch_monitors(false, true, Duration::from_millis(1500));
-        self.log("keyboard and mouse → this machine");
+        self.log("keyboard and mouse: this machine");
     }
 
     // ------------------------------------------------------------ both sides
@@ -389,7 +389,7 @@ impl Controller {
         }
         // This machine's signal is on screen, so it flips the monitors back.
         self.switch_monitors(true, false, Duration::ZERO);
-        self.log("keyboard and mouse → back to the host");
+        self.log("keyboard and mouse: back to the host");
     }
 
     fn clipboard_set(&self, text: String) {
