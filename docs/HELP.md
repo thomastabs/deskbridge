@@ -95,6 +95,9 @@ are only restored when DeskBridge runs as administrator too.
 - **Startup**: start the link when DeskBridge opens; start with Windows.
 - **Administrator mode**: see below.
 - **Language**: English or Portuguese, or the same as Windows.
+- **Tabs**: drag the tabs at the top of the window to reorder them, or use
+  Move up / Move down here. **Reset tab order** puts them back. DeskBridge
+  opens on the first tab.
 - **Bug reports**: **Open log folder** shows `deskbridge.log`.
 
 ## Administrator windows, UAC and the lock screen

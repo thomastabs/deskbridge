@@ -231,6 +231,9 @@ impl App {
         }
         ui.separator();
 
+        self.tab_order_ui(ui);
+        ui.separator();
+
         ui.heading(tr("Bug reports"));
         ui.horizontal(|ui| {
             if ui.button(tr("Open log folder")).clicked() {
@@ -241,6 +244,43 @@ impl App {
 
         if save {
             self.save();
+        }
+    }
+
+    fn tab_order_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading(tr("Tabs"));
+        ui.weak(tr(
+            "Drag the tabs at the top of the window, or use the arrows here.",
+        ));
+        let order = super::tab_order(&self.cfg.tab_order);
+        let mut moved = None;
+        for (i, t) in order.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(i > 0, egui::Button::new(tr("Move up")).small())
+                    .clicked()
+                {
+                    moved = Some((i, i - 1));
+                }
+                if ui
+                    .add_enabled(
+                        i + 1 < order.len(),
+                        egui::Button::new(tr("Move down")).small(),
+                    )
+                    .clicked()
+                {
+                    moved = Some((i, i + 2));
+                }
+                ui.label(format!("{}. {}", i + 1, t.title()));
+            });
+        }
+        if ui.button(tr("Reset tab order")).clicked() {
+            self.set_tab_order(super::Tab::ALL.to_vec());
+        }
+        if let Some((from, to)) = moved {
+            let mut order = order;
+            super::move_tab(&mut order, from, to);
+            self.set_tab_order(order);
         }
     }
 
