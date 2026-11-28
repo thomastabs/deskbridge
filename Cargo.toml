@@ -1,6 +1,6 @@
 [package]
 name = "deskbridge"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Software KVM switch and monitor input manager for a PC + laptop desk"
 license = "MIT"
@@ -31,5 +31,9 @@ lto = true
 strip = true
 
 [target."cfg(windows)".dependencies]
+mslnk = "0.1.8"
 tray-icon = "0.27.0"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Shutdown", "Win32_Security"] }
+
+[target."cfg(windows)".build-dependencies]
+winresource = "0.1.34"

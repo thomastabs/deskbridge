@@ -30,6 +30,7 @@ two machines.
 | Machines tab: saved PCs, online status, LAN discovery, one-click pairing | Implemented |
 | Remote lock screen, Wake-on-LAN | Implemented |
 | Single instance (a second launch opens the running one) | Implemented |
+| Installs as a Windows app: Start menu, Windows Search, Settings > Apps, icon | Implemented |
 | Configurable hotkey, several clients at once | Not started |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
@@ -38,7 +39,9 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
 
 1. Download `deskbridge.exe` from the latest
    [release](https://github.com/thomastabs/deskbridge/releases/latest), or
-   build it with `cargo build --release`. After that, the app updates itself.
+   build it with `cargo build --release`. Run it and press **Install** in the
+   bar at the top: DeskBridge then lives in the Start menu and Windows Search,
+   and updates itself.
 2. In each monitor's on-screen menu, **enable DDC/CI**.
 3. Run it on both machines. On each, open **Monitors**, press **Refresh**, set
    the "This machine" and "Other machine" input values, and press **Save config**.

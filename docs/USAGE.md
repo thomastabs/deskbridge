@@ -19,6 +19,21 @@ The binary is `target/release/deskbridge.exe`. Put a copy on both machines.
 
 Settings and the machine's identity live in `%APPDATA%\DeskBridge`.
 
+### Install it as a Windows app
+
+Run the downloaded exe and press **Install** in the bar at the top (or
+**Updates > Installation > Install DeskBridge**). This, without admin rights:
+
+- copies it to `%LOCALAPPDATA%\Programs\DeskBridge`,
+- adds **DeskBridge** to the Start menu, so Windows Search finds it,
+- optionally adds a desktop shortcut,
+- adds it to **Settings > Apps** (with its version), where it can be uninstalled,
+- moves "Start with Windows" to the installed copy, and restarts from there.
+
+The downloaded exe can then be deleted. Uninstalling (from Settings > Apps or
+**Updates > Installation**) removes the app, shortcuts and start-up entry but
+keeps your settings and pairing.
+
 ## 1. Monitor input codes (on each machine)
 
 1. Open the **Monitors** tab and press **Refresh**.
