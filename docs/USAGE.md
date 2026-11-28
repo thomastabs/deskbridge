@@ -108,7 +108,7 @@ The status dot turns green on both when they are connected.
   "sync_clipboard": true,
   "auto_start_link": true,
   "profiles": {
-    "AOC 24G4ZR": { "local": 15, "remote": 17 },
+    "24G4ZR": { "local": 15, "remote": 17 },
     "E24-29": { "local": 17, "remote": 15 }
   }
 }
