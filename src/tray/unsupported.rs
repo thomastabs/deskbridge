@@ -3,10 +3,11 @@
 
 use std::sync::mpsc::Receiver;
 
-use super::{TrayAction, TrayMsg};
+use super::{Labels, TrayAction, TrayMsg};
 
 pub fn spawn(
     _rx: Receiver<TrayMsg>,
+    _labels: Labels,
     _on_action: impl Fn(TrayAction) + Send + 'static,
 ) -> anyhow::Result<()> {
     anyhow::bail!("the tray icon is only implemented on Windows")

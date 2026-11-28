@@ -1,7 +1,11 @@
-//! The egui front end: Monitors, Machines, Link, Updates, Log and Help tabs.
+//! The egui front end: Machines, Monitors, Files, Settings, Updates, Log and
+//! Help tabs.
 
+mod files;
 mod help;
+mod layout;
 mod machines;
+mod settings;
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -12,23 +16,25 @@ use std::sync::{Arc, Mutex};
 use eframe::egui;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use crate::config::{Config, Machine, Role};
+use crate::config::{Config, Machine, Role, NOT_CONNECTED};
 use crate::core::{Core, CoreCmd, UiEvent};
 use crate::discovery::{self, Discovery, Seen};
+use crate::files::Progress;
+use crate::i18n::{self, tr, trf};
 use crate::identity::{self, Identity};
-use crate::input::TOGGLE_HOTKEY_NAME;
 use crate::install;
 use crate::link::LinkStatus;
+use crate::logfile;
 use crate::monitor::{self, Cmd, Event, MonitorInfo};
-use crate::protocol::Edge;
 use crate::tray::{self, TrayAction, TrayState};
 use crate::updater::{self, UpdateCmd, UpdateGuards, UpdateState};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
-    Monitors,
     Machines,
-    Link,
+    Monitors,
+    Files,
+    Settings,
     Updates,
     Log,
     Help,
@@ -45,13 +51,21 @@ pub struct App {
     identity: Result<Arc<Identity>, String>,
     core: Option<Core>,
     ui_rx: Receiver<UiEvent>,
-    status: LinkStatus,
-    remote: bool,
+    /// Link status per machine fingerprint (host) or for the listener (client).
+    statuses: HashMap<String, LinkStatus>,
+    /// Host: the machine being driven. Client: the host driving this one.
+    active: Option<String>,
+    /// Transfers by id, newest last.
+    transfers: Vec<Progress>,
+    /// Files tab: where to send (fingerprint).
+    file_target: Option<String>,
     /// Native window handle, for showing and hiding from the tray.
     hwnd: isize,
     /// True when the tray icon exists, so closing the window hides it instead.
     tray_ok: bool,
     autostart: bool,
+    admin_autostart: bool,
+    elevated: bool,
     update_tx: Sender<UpdateCmd>,
     update_rx: Receiver<UpdateState>,
     update_state: UpdateState,
@@ -71,12 +85,15 @@ pub struct App {
     help_filter: String,
 }
 
-fn tray_state(status: &LinkStatus, remote: bool) -> TrayState {
-    match status {
-        LinkStatus::Stopped => TrayState::Off,
-        LinkStatus::Connected { .. } if remote => TrayState::Remote,
-        LinkStatus::Connected { .. } => TrayState::Connected,
-        _ => TrayState::Waiting,
+/// The tray colour for a set of link statuses.
+fn tray_state(statuses: &HashMap<String, LinkStatus>, active: bool) -> TrayState {
+    let any_connected = statuses.values().any(|s| s.is_connected());
+    let any_running = statuses.values().any(|s| !matches!(s, LinkStatus::Stopped));
+    match () {
+        _ if any_connected && active => TrayState::Remote,
+        _ if any_connected => TrayState::Connected,
+        _ if any_running => TrayState::Waiting,
+        _ => TrayState::Off,
     }
 }
 
@@ -87,11 +104,17 @@ fn window_handle(cc: &eframe::CreationContext<'_>) -> isize {
     }
 }
 
+pub(crate) fn dot(ui: &mut egui::Ui, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 5.0, color);
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, background: bool) -> Self {
         let (mon_tx, mon_rx) = monitor::spawn_worker(cc.egui_ctx.clone());
         let _ = mon_tx.send(Cmd::Refresh);
         let cfg = Config::load();
+        i18n::set_language(cfg.language);
 
         let identity = identity::load_or_create(&identity::data_dir())
             .map(Arc::new)
@@ -108,22 +131,28 @@ impl App {
             let ctx = cc.egui_ctx.clone();
             let tray_handle = tray_handle.clone();
             let busy = guards.busy.clone();
+            let ui_tx = Mutex::new(ui_tx);
             // The controller reports here even while the window is hidden,
             // so the tray icon always shows the real state.
-            let state = Mutex::new((LinkStatus::Stopped, false));
+            let state = Mutex::new((HashMap::<String, LinkStatus>::new(), false));
             Core::spawn(id.clone(), cfg.clone(), mon_tx.clone(), move |ev| {
                 if let Ok(mut st) = state.lock() {
                     match &ev {
-                        UiEvent::Status(s) => st.0 = s.clone(),
-                        UiEvent::Remote(r) => {
-                            st.1 = *r;
-                            busy.store(*r, Ordering::SeqCst);
+                        UiEvent::Status { key, status } => {
+                            st.0.insert(key.clone(), status.clone());
                         }
-                        UiEvent::Log(_) => {}
+                        UiEvent::Active(a) => {
+                            st.1 = a.is_some();
+                            busy.store(a.is_some(), Ordering::SeqCst);
+                        }
+                        UiEvent::Log(line) => logfile::write(line),
+                        UiEvent::Transfer(_) => {}
                     }
                     tray_handle.set_state(tray_state(&st.0, st.1));
                 }
-                let _ = ui_tx.send(ev);
+                if let Ok(tx) = ui_tx.lock() {
+                    let _ = tx.send(ev);
+                }
                 ctx.request_repaint();
             })
         });
@@ -152,7 +181,14 @@ impl App {
             let ctx = cc.egui_ctx.clone();
             let update_tx = update_tx.clone();
             let hidden = guards.hidden.clone();
-            tray::spawn(tray_rx, move |action| match action {
+            let labels = tray::Labels {
+                open: tr("Open DeskBridge").into(),
+                toggle: trf("Switch machines ({0})", &[&cfg.hotkey.label()]),
+                no_update: tr("No update available").into(),
+                install: tr("Install update {0}").into(),
+                quit: tr("Quit").into(),
+            };
+            tray::spawn(tray_rx, labels, move |action| match action {
                 TrayAction::Show => {
                     tray::show_window(hwnd);
                     hidden.store(false, Ordering::SeqCst);
@@ -173,7 +209,7 @@ impl App {
 
         let (disc_tx, disc_rx) = mpsc::channel();
         let mut app = Self {
-            tab: Tab::Monitors,
+            tab: Tab::Machines,
             cfg,
             monitors: Vec::new(),
             caps: HashMap::new(),
@@ -183,11 +219,15 @@ impl App {
             identity,
             core,
             ui_rx,
-            status: LinkStatus::Stopped,
-            remote: false,
+            statuses: HashMap::new(),
+            active: None,
+            transfers: Vec::new(),
+            file_target: None,
             hwnd,
             tray_ok: tray_result.is_ok(),
             autostart: tray::autostart_enabled(),
+            admin_autostart: crate::elevate::autostart_enabled(),
+            elevated: crate::elevate::is_elevated(),
             update_tx,
             update_rx,
             update_state: UpdateState::Idle,
@@ -210,6 +250,9 @@ impl App {
             app.tab = Tab::Help;
         }
         app.sync_discovery();
+        if app.elevated {
+            app.push_log("Running as administrator".into());
+        }
         if let Err(e) = &app.identity {
             app.push_log(format!(
                 "ERROR: cannot load or create the TLS identity: {e}"
@@ -226,13 +269,20 @@ impl App {
                 }
             }
         }
-        if app.cfg.auto_start_link && !app.cfg.peer_fingerprint.trim().is_empty() {
+        if app.cfg.auto_start_link && !app.cfg.machines.is_empty() {
             app.core(CoreCmd::Start);
         }
         app
     }
 
+    /// A line for the Log tab and the log file. Lines from the controller
+    /// are written to the file where they are produced.
     fn push_log(&mut self, line: String) {
+        logfile::write(&line);
+        self.show_log(line);
+    }
+
+    fn show_log(&mut self, line: String) {
         self.log.push(line);
         if self.log.len() > 500 {
             self.log.remove(0);
@@ -253,8 +303,31 @@ impl App {
         self.apply();
         self.sync_discovery();
         match self.cfg.save() {
-            Ok(()) => self.push_log(format!("Config saved to {}", Config::path().display())),
+            Ok(()) => {}
             Err(e) => self.push_log(format!("ERROR saving config: {e}")),
+        }
+    }
+
+    /// Any link running (connected, connecting or listening).
+    fn running(&self) -> bool {
+        self.statuses
+            .values()
+            .any(|s| !matches!(s, LinkStatus::Stopped))
+    }
+
+    fn any_connected(&self) -> bool {
+        self.statuses.values().any(|s| s.is_connected())
+    }
+
+    /// Is this machine (by fingerprint) connected right now?
+    fn connected(&self, fingerprint: &str) -> bool {
+        let fp = identity::normalize(fingerprint);
+        match self.cfg.role {
+            Role::Host => self.statuses.get(&fp).is_some_and(|s| s.is_connected()),
+            Role::Client => matches!(
+                self.statuses.get(crate::core::LISTENER),
+                Some(LinkStatus::Connected { fingerprint, .. }) if identity::normalize(fingerprint) == fp
+            ),
         }
     }
 
@@ -289,19 +362,34 @@ impl App {
         }
         while let Ok(seen) = self.disc_rx.try_recv() {
             self.discovered
-                .insert(crate::identity::normalize(&seen.beacon.fingerprint), seen);
+                .insert(identity::normalize(&seen.beacon.fingerprint), seen);
         }
         while let Ok(ev) = self.ui_rx.try_recv() {
             match ev {
-                UiEvent::Status(s) => {
-                    let connected = s.is_connected();
-                    self.status = s;
+                UiEvent::Status { key, status } => {
+                    self.statuses.insert(key, status);
+                    let connected = self.any_connected();
                     if let Some(d) = &self.discovery {
                         d.update(|b| b.connected = connected);
                     }
                 }
-                UiEvent::Remote(r) => self.remote = r,
-                UiEvent::Log(s) => self.push_log(s),
+                UiEvent::Active(a) => self.active = a,
+                UiEvent::Log(s) => self.show_log(s),
+                UiEvent::Transfer(p) => {
+                    match self
+                        .transfers
+                        .iter_mut()
+                        .find(|t| t.id == p.id && t.peer == p.peer)
+                    {
+                        Some(t) => *t = p,
+                        None => {
+                            self.transfers.push(p);
+                            if self.transfers.len() > 200 {
+                                self.transfers.remove(0);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -322,45 +410,46 @@ impl App {
 
     fn monitors_ui(&mut self, ui: &mut egui::Ui) {
         let mut changed = false;
-        ui.horizontal(|ui| {
-            if ui.button("Refresh").clicked() {
+        let host = self.cfg.role == Role::Host;
+        let machines: Vec<(String, String)> = self
+            .cfg
+            .machines
+            .iter()
+            .map(|m| (identity::normalize(&m.fingerprint), m.name.clone()))
+            .collect();
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr("Refresh")).clicked() {
                 let _ = self.mon_tx.send(Cmd::Refresh);
             }
-            if ui
-                .button("Switch ticked monitors to other machine")
-                .clicked()
-            {
-                let _ = self.mon_tx.send(Cmd::SwitchAll {
-                    to_remote: true,
-                    plan: self.cfg.switch_plan(),
-                    quiet: false,
-                });
-            }
-            if ui
-                .button("Switch ticked monitors to this machine")
-                .clicked()
-            {
-                let _ = self.mon_tx.send(Cmd::SwitchAll {
-                    to_remote: false,
-                    plan: self.cfg.switch_plan(),
-                    quiet: false,
-                });
-            }
-            if ui.button("Save config").clicked() {
-                changed = true;
+            if host {
+                if ui.button(tr("Show this PC on all")).clicked() {
+                    self.core(CoreCmd::ShowScreens(None));
+                }
+                for (fp, name) in &machines {
+                    if ui.button(trf("Show {0} on all", &[name])).clicked() {
+                        self.core(CoreCmd::ShowScreens(Some(fp.clone())));
+                    }
+                }
             }
         });
-        ui.weak(
-            "Tick \"Switch with keyboard & mouse\" on the monitors the other machine is \
-             plugged into. Monitors switch in the order shown here.",
-        );
+        ui.weak(if host {
+            tr(
+                "For each monitor, pick the input every machine is plugged into. \
+                Monitors switch in the order shown here, together with the keyboard and mouse.",
+            )
+        } else {
+            tr(
+                "The PC with the keyboard keeps the table of inputs and tells this machine \
+                which ones to select. Set them up on that PC.",
+            )
+        });
         ui.separator();
 
         if self.monitors.is_empty() {
-            ui.label(
+            ui.label(tr(
                 "No DDC/CI monitors found yet. Enable DDC/CI in each monitor's on-screen \
                  menu, then press Refresh.",
-            );
+            ));
         }
 
         let ordered = self.ordered_monitors();
@@ -374,12 +463,12 @@ impl App {
                 if monitor::is_unidentified(&m.id) {
                     ui.group(|ui| {
                         ui.set_min_width(ui.available_width());
-                        ui.strong(format!("{}. Unidentified monitor", i + 1));
+                        ui.strong(trf("{0}. Unidentified monitor", &[&(i + 1)]));
                         ui.colored_label(
                             egui::Color32::YELLOW,
-                            "Windows did not return this monitor's model, so it cannot be \
-                             configured. Make sure DDC/CI is on in its menu and that it is \
-                             showing this machine, then press Refresh.",
+                            tr("Windows did not return this monitor's model, so it cannot be \
+                                configured. Make sure DDC/CI is on in its menu and that it is \
+                                showing this machine, then press Refresh."),
                         );
                     });
                     continue;
@@ -396,72 +485,98 @@ impl App {
                             };
                             ui.strong(format!("{}. {title}", i + 1));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.add_enabled(i + 1 < count, egui::Button::new("Move down")).clicked() {
+                                if ui.add_enabled(i + 1 < count, egui::Button::new(tr("Move down"))).clicked() {
                                     move_req = Some((m.id.clone(), 1));
                                 }
-                                if ui.add_enabled(i > 0, egui::Button::new("Move up")).clicked() {
+                                if ui.add_enabled(i > 0, egui::Button::new(tr("Move up"))).clicked() {
                                     move_req = Some((m.id.clone(), -1));
                                 }
                             });
                         });
                         ui.horizontal(|ui| {
-                            changed |= ui.checkbox(&mut p.enabled, "Switch with keyboard & mouse").changed();
-                            ui.label("Name:");
+                            changed |= ui.checkbox(&mut p.enabled, tr("Switch with keyboard & mouse")).changed();
+                            ui.label(tr("Name:"));
                             changed |= ui
                                 .add(egui::TextEdit::singleline(&mut p.label).hint_text(&m.name).desired_width(160.0))
                                 .lost_focus();
                         });
                         match m.current_input {
-                            Some(v) => ui.label(format!("Showing: {}", monitor::input_name(v))),
+                            Some(v) => ui.label(trf("Showing: {0}", &[&monitor::input_name(v)])),
                             None => ui.colored_label(
                                 egui::Color32::YELLOW,
-                                "Current input not readable (DDC/CI off, or the monitor is busy switching)",
+                                tr("Current input not readable (DDC/CI off, or the monitor is busy switching)"),
                             ),
                         };
-                        let current: Vec<u16> = m.current_input.into_iter().chain([p.local, p.remote]).collect();
+                        let mut current: Vec<u16> = m.current_input.into_iter().chain([p.local]).collect();
+                        current.extend(p.inputs.values().copied().filter(|v| *v != NOT_CONNECTED));
                         let choices = monitor::input_choices(&m.supported_inputs, &current);
                         let label_for = |v: u16| {
+                            if v == NOT_CONNECTED {
+                                return tr("Not connected").to_string();
+                            }
                             let listed = m.supported_inputs.contains(&v);
                             if listed || m.supported_inputs.is_empty() {
                                 monitor::input_name(v)
                             } else {
-                                format!("{} (not listed)", monitor::input_name(v))
+                                trf("{0} (not listed)", &[&monitor::input_name(v)])
                             }
                         };
-                        ui.horizontal(|ui| {
-                            ui.label("This machine is on:");
+                        egui::Grid::new("inputs").num_columns(3).spacing([8.0, 4.0]).show(ui, |ui| {
+                            ui.label(tr("This machine is on:"));
                             egui::ComboBox::from_id_salt("local")
-                                .selected_text(monitor::input_name(p.local))
+                                .selected_text(label_for(p.local))
                                 .show_ui(ui, |ui| {
                                     for v in &choices {
                                         changed |= ui.selectable_value(&mut p.local, *v, label_for(*v)).changed();
                                     }
                                 });
-                            ui.label("Other machine is on:");
-                            egui::ComboBox::from_id_salt("remote")
-                                .selected_text(monitor::input_name(p.remote))
-                                .show_ui(ui, |ui| {
-                                    for v in &choices {
-                                        changed |= ui.selectable_value(&mut p.remote, *v, label_for(*v)).changed();
-                                    }
-                                });
-                        });
-                        if p.local == p.remote {
-                            ui.colored_label(egui::Color32::YELLOW, "Both machines are set to the same input.");
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button("Switch to other machine").clicked() {
-                                let _ = self.mon_tx.send(Cmd::SetInput { id: m.id.clone(), value: p.remote });
-                            }
-                            if ui.button("Switch to this machine").clicked() {
+                            if ui.button(tr("Show")).clicked() {
                                 let _ = self.mon_tx.send(Cmd::SetInput { id: m.id.clone(), value: p.local });
                             }
-                            if ui.button("Read capabilities").clicked() {
+                            ui.end_row();
+                            if host {
+                                for (fp, name) in &machines {
+                                    ui.label(trf("{0} is on:", &[name]));
+                                    let mut v = p.input_for(fp);
+                                    let before = v;
+                                    egui::ComboBox::from_id_salt(("m", fp.as_str()))
+                                        .selected_text(label_for(v))
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut v, NOT_CONNECTED, label_for(NOT_CONNECTED));
+                                            for c in &choices {
+                                                ui.selectable_value(&mut v, *c, label_for(*c));
+                                            }
+                                        });
+                                    if v != before {
+                                        p.set_input_for(fp, v);
+                                        changed = true;
+                                    }
+                                    if ui
+                                        .add_enabled(v != NOT_CONNECTED, egui::Button::new(tr("Show")))
+                                        .clicked()
+                                    {
+                                        let _ = self.mon_tx.send(Cmd::SetInput { id: m.id.clone(), value: v });
+                                    }
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                        if host {
+                            let clash = machines.iter().any(|(fp, _)| p.input_for(fp) == p.local);
+                            if clash {
+                                ui.colored_label(
+                                    egui::Color32::YELLOW,
+                                    tr("A machine is set to the same input as this PC."),
+                                );
+                            }
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button(tr("Read capabilities")).clicked() {
                                 let _ = self.mon_tx.send(Cmd::ReadCapabilities { id: m.id.clone() });
                             }
                         });
                         if let Some(text) = self.caps.get(&m.id) {
-                            ui.collapsing("Capabilities", |ui| {
+                            ui.collapsing(tr("Capabilities"), |ui| {
                                 ui.monospace(text);
                             });
                         }
@@ -480,22 +595,27 @@ impl App {
             missing.sort();
             if !missing.is_empty() {
                 ui.add_space(6.0);
-                ui.strong("Saved monitors not detected right now");
-                ui.weak(
-                    "A monitor showing the other machine disappears from Windows until it \
+                ui.strong(tr("Saved monitors not detected right now"));
+                ui.weak(tr(
+                    "A monitor showing another machine disappears from Windows until it \
                      comes back. Forget the ones you no longer use.",
-                );
+                ));
                 for id in missing {
                     ui.horizontal(|ui| {
                         let p = self.cfg.profiles.get(&id).cloned().unwrap_or_default();
                         let label = if p.label.trim().is_empty() { id.clone() } else { format!("{} ({id})", p.label) };
                         ui.label(label);
-                        if ui.button("Forget").clicked() {
+                        if ui.button(tr("Forget")).clicked() {
                             forget = Some(id.clone());
                         }
                     });
                 }
             }
+            ui.separator();
+            ui.weak(tr(
+                "Inputs marked \"not listed\" are not in the monitor's capabilities string; \
+                 some monitors accept them anyway.",
+            ));
         });
 
         if let Some(id) = forget {
@@ -507,286 +627,9 @@ impl App {
             self.cfg.move_monitor(&known, &id, delta);
             changed = true;
         }
-
-        ui.separator();
-        ui.weak(
-            "Inputs marked \"not listed\" are not in the monitor's capabilities string; \
-             some monitors accept them anyway.",
-        );
         if changed {
             self.save();
         }
-    }
-
-    fn link_ui(&mut self, ui: &mut egui::Ui) {
-        let running = !matches!(self.status, LinkStatus::Stopped);
-
-        // Status line
-        ui.horizontal(|ui| {
-            let (color, text) = match &self.status {
-                LinkStatus::Stopped => (egui::Color32::GRAY, "Stopped".to_string()),
-                LinkStatus::Listening { port } => (
-                    egui::Color32::YELLOW,
-                    format!("Waiting for the host on port {port}"),
-                ),
-                LinkStatus::Connecting { addr } => {
-                    (egui::Color32::YELLOW, format!("Connecting to {addr}..."))
-                }
-                LinkStatus::Connected { peer, version } => (
-                    egui::Color32::GREEN,
-                    if version.is_empty() {
-                        format!("Connected to {peer}")
-                    } else {
-                        format!("Connected to {peer}, DeskBridge {version}")
-                    },
-                ),
-            };
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-            ui.painter().circle_filled(rect.center(), 5.0, color);
-            ui.strong(text);
-        });
-        if self.status.is_connected() {
-            ui.label(if self.remote {
-                "Keyboard and mouse are driving the other machine."
-            } else {
-                "Keyboard and mouse are on the host."
-            });
-        }
-
-        ui.horizontal(|ui| {
-            if !running {
-                if ui
-                    .add_enabled(self.core.is_some(), egui::Button::new("Start"))
-                    .clicked()
-                {
-                    self.apply();
-                    self.core(CoreCmd::Start);
-                }
-            } else if ui.button("Stop").clicked() {
-                self.core(CoreCmd::Stop);
-            }
-            if self.cfg.role == Role::Host {
-                let label = if self.remote {
-                    "Take back keyboard & mouse"
-                } else {
-                    "Switch to other machine"
-                };
-                if ui
-                    .add_enabled(self.status.is_connected(), egui::Button::new(label))
-                    .clicked()
-                {
-                    self.core(CoreCmd::Toggle);
-                }
-                ui.weak(format!("Hotkey: {TOGGLE_HOTKEY_NAME}"));
-            }
-        });
-        ui.separator();
-
-        // Pairing
-        ui.heading("Pairing");
-        match &self.identity {
-            Ok(id) => {
-                ui.label("This machine's fingerprint (paste it on the other machine):");
-                ui.horizontal(|ui| {
-                    ui.monospace(&id.fingerprint);
-                    if ui.button("Copy").clicked() {
-                        ui.ctx().copy_text(id.fingerprint.clone());
-                    }
-                });
-            }
-            Err(e) => {
-                ui.colored_label(egui::Color32::RED, format!("No TLS identity: {e}"));
-            }
-        }
-        ui.label("Other machine's fingerprint:");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.cfg.peer_fingerprint)
-                .font(egui::TextStyle::Monospace)
-                .desired_width(f32::INFINITY),
-        );
-        let normalized = identity::normalize(&self.cfg.peer_fingerprint);
-        if !self.cfg.peer_fingerprint.is_empty() && normalized.len() != 95 {
-            ui.colored_label(
-                egui::Color32::YELLOW,
-                "That does not look like a full fingerprint (32 bytes).",
-            );
-        }
-        ui.separator();
-
-        // Settings
-        ui.heading("Settings");
-        ui.add_enabled_ui(!running, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("This machine is the:");
-                ui.radio_value(
-                    &mut self.cfg.role,
-                    Role::Host,
-                    "Host (has the keyboard and mouse)",
-                );
-                ui.radio_value(&mut self.cfg.role, Role::Client, "Client");
-            });
-            if self.cfg.role == Role::Host {
-                ui.horizontal(|ui| {
-                    ui.label("Client address:");
-                    ui.text_edit_singleline(&mut self.cfg.peer_addr);
-                });
-            }
-            ui.horizontal(|ui| {
-                ui.label("Port:");
-                ui.add(egui::DragValue::new(&mut self.cfg.port).range(1024..=65535));
-            });
-            ui.horizontal(|ui| {
-                ui.label("Machine name:");
-                ui.text_edit_singleline(&mut self.cfg.machine_name);
-            });
-            if self.cfg.role == Role::Host {
-                egui::ComboBox::from_label("Screen edge that switches to the other machine")
-                    .selected_text(self.cfg.edge.label())
-                    .show_ui(ui, |ui| {
-                        for e in Edge::ALL {
-                            ui.selectable_value(&mut self.cfg.edge, e, e.label());
-                        }
-                    });
-            }
-        });
-        if running {
-            ui.weak("Stop the link to change these.");
-        }
-        ui.checkbox(
-            &mut self.cfg.switch_monitors,
-            "Switch monitor inputs when switching machines",
-        );
-        ui.checkbox(
-            &mut self.cfg.sync_clipboard,
-            "Sync clipboard text when switching machines",
-        );
-        ui.checkbox(
-            &mut self.cfg.auto_start_link,
-            "Start the link when DeskBridge opens",
-        );
-        if self.tray_ok {
-            let mut autostart = self.autostart;
-            if ui
-                .checkbox(&mut autostart, "Start with Windows (hidden in the tray)")
-                .changed()
-            {
-                match tray::set_autostart(autostart) {
-                    Ok(()) => {
-                        self.autostart = autostart;
-                        self.push_log(if autostart {
-                            "DeskBridge will start with Windows from this folder".to_string()
-                        } else {
-                            "DeskBridge will no longer start with Windows".to_string()
-                        });
-                    }
-                    Err(e) => self.push_log(format!("ERROR: {e:#}")),
-                }
-            }
-            ui.weak(
-                "Closing the window keeps DeskBridge running in the tray. \
-                 Quit it from the tray menu.",
-            );
-        }
-        if ui.button("Save config").clicked() {
-            self.save();
-        }
-
-        ui.separator();
-        ui.weak(format!(
-            "Press {TOGGLE_HOTKEY_NAME} on the host to switch, and again to come back. \
-             Allow DeskBridge through Windows Firewall on the client. Injected input \
-             cannot reach UAC prompts, elevated windows or the lock screen."
-        ));
-    }
-
-    fn do_install(&mut self) {
-        match install::install(self.install_desktop) {
-            Ok(exe) => {
-                self.push_log(format!(
-                    "Installed to {}; restarting from there",
-                    exe.display()
-                ));
-                // Hand over to the installed copy (it waits for this one to exit).
-                updater::restart(&exe, false);
-            }
-            Err(e) => self.push_log(format!("ERROR: install failed: {e:#}")),
-        }
-    }
-
-    fn installation_ui(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Installation");
-        if !cfg!(windows) {
-            ui.weak("Installing is only available on Windows.");
-            return;
-        }
-        if self.installed {
-            let dir = install::install_dir()
-                .map(|d| d.display().to_string())
-                .unwrap_or_default();
-            ui.label(format!("Installed in {dir}."));
-            ui.weak("It is in the Start menu and Windows Search, and in Settings > Apps.");
-            let mut desktop = self.desktop_shortcut;
-            if ui.checkbox(&mut desktop, "Desktop shortcut").changed() {
-                match install::set_desktop_shortcut(desktop) {
-                    Ok(()) => self.desktop_shortcut = desktop,
-                    Err(e) => self.push_log(format!("ERROR: {e:#}")),
-                }
-            }
-            if !self.uninstall_armed {
-                if ui.button("Uninstall DeskBridge...").clicked() {
-                    self.uninstall_armed = true;
-                }
-            } else {
-                ui.horizontal(|ui| {
-                    ui.colored_label(
-                        egui::Color32::YELLOW,
-                        "Remove DeskBridge from this PC? Your settings and pairing are kept.",
-                    );
-                    if ui.button("Uninstall").clicked() {
-                        match install::uninstall() {
-                            Ok(()) => std::process::exit(0),
-                            Err(e) => self.push_log(format!("ERROR: uninstall failed: {e:#}")),
-                        }
-                    }
-                    if ui.button("Cancel").clicked() {
-                        self.uninstall_armed = false;
-                    }
-                });
-            }
-        } else {
-            let here = std::env::current_exe()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default();
-            ui.label(format!("Running from {here} (not installed)."));
-            ui.weak(
-                "Installing copies DeskBridge to your programs folder, adds it to the Start \
-                 menu and Windows Search, and to Settings > Apps. No administrator rights \
-                 are needed. Your settings are kept.",
-            );
-            ui.checkbox(&mut self.install_desktop, "Also add a desktop shortcut");
-            if ui.button("Install DeskBridge").clicked() {
-                self.do_install();
-            }
-        }
-    }
-
-    /// A one-time bar offering to install when running from Downloads etc.
-    fn install_banner(&mut self, ctx: &egui::Context) {
-        if !cfg!(windows) || self.installed || self.cfg.install_prompt_dismissed {
-            return;
-        }
-        egui::TopBottomPanel::top("install-banner").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Install DeskBridge to find it in Start and Windows Search.");
-                if ui.button("Install").clicked() {
-                    self.do_install();
-                }
-                if ui.button("Not now").clicked() {
-                    self.cfg.install_prompt_dismissed = true;
-                    self.save();
-                }
-            });
-        });
     }
 
     fn updates_ui(&mut self, ui: &mut egui::Ui) {
@@ -796,49 +639,51 @@ impl App {
             self.update_state,
             UpdateState::Checking | UpdateState::Installing(_)
         );
+        let remote = self.active.is_some();
         match &self.update_state {
-            UpdateState::Idle => ui.label("Not checked yet."),
-            UpdateState::Checking => ui.label("Checking GitHub for a new release..."),
-            UpdateState::UpToDate => ui.label("You have the latest version."),
+            UpdateState::Idle => ui.label(tr("Not checked yet.")),
+            UpdateState::Checking => ui.label(tr("Checking GitHub for a new release...")),
+            UpdateState::UpToDate => ui.label(tr("You have the latest version.")),
             UpdateState::Available(r) => ui.colored_label(
                 egui::Color32::LIGHT_BLUE,
-                format!("Version {} is available.", r.version),
+                trf("Version {0} is available.", &[&r.version]),
             ),
-            UpdateState::Installing(v) => ui.label(format!(
-                "Downloading and installing {v}. DeskBridge will restart."
+            UpdateState::Installing(v) => ui.label(trf(
+                "Downloading and installing {0}. DeskBridge will restart.",
+                &[v],
             )),
             UpdateState::Failed(e) => {
-                ui.colored_label(egui::Color32::YELLOW, format!("Last attempt failed: {e}"))
+                ui.colored_label(egui::Color32::YELLOW, trf("Last attempt failed: {0}", &[e]))
             }
         };
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(!busy, egui::Button::new("Check now"))
+                .add_enabled(!busy, egui::Button::new(tr("Check now")))
                 .clicked()
             {
                 let _ = self.update_tx.send(UpdateCmd::CheckNow);
             }
             if let UpdateState::Available(r) = &self.update_state {
-                let label = format!("Install {} and restart", r.version);
+                let label = trf("Install {0} and restart", &[&r.version]);
                 if ui
-                    .add_enabled(!busy && !self.remote, egui::Button::new(label))
+                    .add_enabled(!busy && !remote, egui::Button::new(label))
                     .clicked()
                 {
                     let _ = self.update_tx.send(UpdateCmd::Install);
                 }
-                ui.hyperlink_to("Release notes", &r.page);
+                ui.hyperlink_to(tr("Release notes"), &r.page);
             }
         });
         if let UpdateState::Available(r) = &self.update_state {
-            if self.remote {
-                ui.weak("Take the keyboard and mouse back before installing.");
+            if remote {
+                ui.weak(tr("Take the keyboard and mouse back before installing."));
             }
-            ui.weak(format!(
-                "Download size: {:.1} MB",
-                r.size as f64 / 1_048_576.0
+            ui.weak(trf(
+                "Download size: {0} MB",
+                &[&format!("{:.1}", r.size as f64 / 1_048_576.0)],
             ));
             if !r.notes.trim().is_empty() {
-                ui.collapsing("What's new", |ui| {
+                ui.collapsing(tr("What's new"), |ui| {
                     egui::ScrollArea::vertical()
                         .max_height(220.0)
                         .show(ui, |ui| {
@@ -851,7 +696,7 @@ impl App {
         let mut changed = ui
             .checkbox(
                 &mut self.cfg.check_updates,
-                "Check for updates automatically (at start and every 6 hours)",
+                tr("Check for updates automatically (at start and every 6 hours)"),
             )
             .changed();
         changed |= ui
@@ -859,7 +704,7 @@ impl App {
                 self.cfg.check_updates,
                 egui::Checkbox::new(
                     &mut self.cfg.auto_install_updates,
-                    "Install updates automatically",
+                    tr("Install updates automatically"),
                 ),
             )
             .changed();
@@ -870,20 +715,29 @@ impl App {
             ));
             self.save();
         }
-        ui.weak(
-            "Automatic installs wait while the keyboard and mouse are on the other machine. \
+        ui.weak(tr(
+            "Automatic installs wait while the keyboard and mouse are on another machine. \
              Updates are downloaded from this project's GitHub releases and checked against \
              the release's SHA-256 checksum before they replace the app.",
-        );
-        ui.hyperlink_to("All releases", updater::RELEASES_PAGE);
+        ));
+        ui.hyperlink_to(tr("All releases"), updater::RELEASES_PAGE);
         ui.separator();
         self.installation_ui(ui);
     }
 
     fn log_ui(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Clear").clicked() {
-            self.log.clear();
-        }
+        ui.horizontal(|ui| {
+            if ui.button(tr("Clear")).clicked() {
+                self.log.clear();
+            }
+            if ui.button(tr("Open log folder")).clicked() {
+                logfile::open_folder();
+            }
+            ui.weak(trf(
+                "Saved to {0} (attach it to bug reports)",
+                &[&logfile::dir().display()],
+            ));
+        });
         egui::ScrollArea::vertical()
             .stick_to_bottom(true)
             .show(ui, |ui| {
@@ -892,11 +746,53 @@ impl App {
                 }
             });
     }
+
+    fn status_badge(&self, ui: &mut egui::Ui) {
+        let (color, text) = if self.active.is_some() && self.any_connected() {
+            let name = self
+                .active
+                .as_deref()
+                .map(|fp| self.cfg.machine_name(fp))
+                .unwrap_or_default();
+            (
+                egui::Color32::LIGHT_BLUE,
+                match self.cfg.role {
+                    Role::Host => trf("on {0}", &[&name]),
+                    Role::Client => trf("driven by {0}", &[&name]),
+                },
+            )
+        } else if self.any_connected() {
+            let n = self.statuses.values().filter(|s| s.is_connected()).count();
+            (egui::Color32::GREEN, trf("{0} connected", &[&n]))
+        } else if self.running() {
+            (egui::Color32::YELLOW, tr("waiting").to_string())
+        } else {
+            (egui::Color32::GRAY, tr("link off").to_string())
+        };
+        ui.colored_label(color, text);
+    }
+
+    /// Files dropped on the window are sent.
+    fn handle_drops(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if dropped.is_empty() {
+            return;
+        }
+        self.tab = Tab::Files;
+        self.send_paths(dropped);
+    }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
+        self.handle_drops(ctx);
 
         // The close button hides the window; the app keeps running in the tray.
         if self.tray_ok && ctx.input(|i| i.viewport().close_requested()) {
@@ -907,27 +803,20 @@ impl eframe::App for App {
 
         egui::TopBottomPanel::top("tabs").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Monitors, "Monitors");
-                ui.selectable_value(&mut self.tab, Tab::Machines, "Machines");
-                ui.selectable_value(&mut self.tab, Tab::Link, "Link");
+                ui.selectable_value(&mut self.tab, Tab::Machines, tr("Machines"));
+                ui.selectable_value(&mut self.tab, Tab::Monitors, tr("Monitors"));
+                ui.selectable_value(&mut self.tab, Tab::Files, tr("Files"));
+                ui.selectable_value(&mut self.tab, Tab::Settings, tr("Settings"));
                 let updates = if matches!(self.update_state, UpdateState::Available(_)) {
-                    "Updates (1)"
+                    format!("{} (1)", tr("Updates"))
                 } else {
-                    "Updates"
+                    tr("Updates").to_string()
                 };
                 ui.selectable_value(&mut self.tab, Tab::Updates, updates);
-                ui.selectable_value(&mut self.tab, Tab::Log, "Log");
-                ui.selectable_value(&mut self.tab, Tab::Help, "Help");
+                ui.selectable_value(&mut self.tab, Tab::Log, tr("Log"));
+                ui.selectable_value(&mut self.tab, Tab::Help, tr("Help"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (color, text) = match (&self.status, self.remote) {
-                        (s, true) if s.is_connected() => {
-                            (egui::Color32::LIGHT_BLUE, "on other machine")
-                        }
-                        (s, false) if s.is_connected() => (egui::Color32::GREEN, "connected"),
-                        (LinkStatus::Stopped, _) => (egui::Color32::GRAY, "link off"),
-                        _ => (egui::Color32::YELLOW, "waiting"),
-                    };
-                    ui.colored_label(color, text);
+                    self.status_badge(ui);
                 });
             });
         });
@@ -936,13 +825,16 @@ impl eframe::App for App {
 
         egui::CentralPanel::default().show(ctx, |ui| match self.tab {
             Tab::Monitors => self.monitors_ui(ui),
-            Tab::Link => {
-                egui::ScrollArea::vertical().show(ui, |ui| self.link_ui(ui));
-            }
             Tab::Machines => {
                 egui::ScrollArea::vertical().show(ui, |ui| self.machines_ui(ui));
             }
-            Tab::Updates => self.updates_ui(ui),
+            Tab::Files => self.files_ui(ui),
+            Tab::Settings => {
+                egui::ScrollArea::vertical().show(ui, |ui| self.settings_ui(ui));
+            }
+            Tab::Updates => {
+                egui::ScrollArea::vertical().show(ui, |ui| self.updates_ui(ui));
+            }
             Tab::Log => self.log_ui(ui),
             Tab::Help => self.help_ui(ui),
         });

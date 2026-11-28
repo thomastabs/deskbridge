@@ -17,8 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PM_REMOVE, SW_HIDE, SW_RESTORE, SW_SHOW,
 };
 
-use super::{icon_rgba, TrayAction, TrayMsg, TrayState};
-use crate::input::TOGGLE_HOTKEY_NAME;
+use super::{icon_rgba, Labels, TrayAction, TrayMsg, TrayState};
 
 fn icon(state: TrayState) -> Option<Icon> {
     Icon::from_rgba(icon_rgba(state, 32), 32, 32).ok()
@@ -35,20 +34,17 @@ fn tooltip(state: TrayState, update: Option<&str>) -> String {
 /// `on_action` on that thread.
 pub fn spawn(
     rx: Receiver<TrayMsg>,
+    labels: Labels,
     on_action: impl Fn(TrayAction) + Send + 'static,
 ) -> anyhow::Result<()> {
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     thread::Builder::new()
         .name("deskbridge-tray".into())
         .spawn(move || {
-            let open = MenuItem::new("Open DeskBridge", true, None);
-            let toggle = MenuItem::new(
-                format!("Switch machines ({TOGGLE_HOTKEY_NAME})"),
-                true,
-                None,
-            );
-            let update = MenuItem::new("No update available", false, None);
-            let quit = MenuItem::new("Quit", true, None);
+            let open = MenuItem::new(&labels.open, true, None);
+            let toggle = MenuItem::new(&labels.toggle, true, None);
+            let update = MenuItem::new(&labels.no_update, false, None);
+            let quit = MenuItem::new(&labels.quit, true, None);
             let menu = Menu::new();
             let built = menu
                 .append(&open)
@@ -125,11 +121,11 @@ pub fn spawn(
                     Ok(TrayMsg::Update(v)) => {
                         match &v {
                             Some(version) => {
-                                update.set_text(format!("Install update {version}"));
+                                update.set_text(labels.install.replace("{0}", version));
                                 update.set_enabled(true);
                             }
                             None => {
-                                update.set_text("No update available");
+                                update.set_text(&labels.no_update);
                                 update.set_enabled(false);
                             }
                         }

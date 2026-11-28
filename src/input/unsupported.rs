@@ -2,19 +2,21 @@
 #![allow(dead_code)]
 
 use super::geometry::Rect;
-use super::CaptureSink;
+use super::{CaptureConfig, CaptureSink};
 use crate::protocol::{Edge, Message};
 
 pub struct Capture;
 
 impl Capture {
-    pub fn start(_edge: Edge, _sink: CaptureSink) -> anyhow::Result<Capture> {
+    pub fn start(_config: CaptureConfig, _sink: CaptureSink) -> anyhow::Result<Capture> {
         anyhow::bail!("keyboard and mouse capture is only implemented on Windows")
     }
 
     pub fn set_forwarding(&self, _on: bool) {}
 
     pub fn restore_cursor(&self) {}
+
+    pub fn unpark(&self) {}
 }
 
 #[derive(Default)]

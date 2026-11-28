@@ -8,25 +8,32 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::identity;
-use crate::protocol::Edge;
+use crate::protocol::{Edge, Plan};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Role {
     /// The machine the physical keyboard and mouse are plugged into.
     #[default]
     Host,
-    /// The machine that receives forwarded input.
+    /// A machine that receives forwarded input.
     Client,
 }
 
-/// How DeskBridge treats one monitor.
+/// Input value meaning "this machine is not plugged into this monitor".
+pub const NOT_CONNECTED: u16 = 0;
+
+/// How DeskBridge treats one monitor. Inputs are configured on the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InputProfile {
     /// The VCP 0x60 input this machine is connected to.
     pub local: u16,
-    /// The VCP 0x60 input the other machine is connected to.
+    /// The input "the other machine" uses (0.4 and earlier); the fallback
+    /// for machines without an entry in `inputs`.
     pub remote: u16,
+    /// Input per machine, keyed by fingerprint. `NOT_CONNECTED` = not
+    /// plugged into this monitor.
+    pub inputs: HashMap<String, u16>,
     /// Whether this monitor switches together with the keyboard and mouse.
     pub enabled: bool,
     /// Optional name shown instead of the model.
@@ -39,9 +46,118 @@ impl Default for InputProfile {
         Self {
             local: 0x0F,
             remote: 0x11,
+            inputs: HashMap::new(),
             enabled: true,
             label: String::new(),
         }
+    }
+}
+
+impl InputProfile {
+    /// The input a machine (by fingerprint) is plugged into.
+    pub fn input_for(&self, fingerprint: &str) -> u16 {
+        self.inputs
+            .get(&identity::normalize(fingerprint))
+            .copied()
+            .unwrap_or(self.remote)
+    }
+
+    pub fn set_input_for(&mut self, fingerprint: &str, value: u16) {
+        self.inputs.insert(identity::normalize(fingerprint), value);
+    }
+}
+
+/// A keyboard shortcut: a Windows virtual-key code plus modifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hotkey {
+    pub vk: u32,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+}
+
+impl Default for Hotkey {
+    fn default() -> Self {
+        Self::key(VK_SCROLL)
+    }
+}
+
+const VK_SCROLL: u32 = 0x91;
+
+impl Hotkey {
+    pub const fn key(vk: u32) -> Self {
+        Self {
+            vk,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            win: false,
+        }
+    }
+
+    /// Keys offered in the hotkey pickers: rarely used ones first.
+    pub const KEYS: &'static [(u32, &'static str)] = &[
+        (0x91, "Scroll Lock"),
+        (0x13, "Pause"),
+        (0x2D, "Insert"),
+        (0x7B, "F12"),
+        (0x7A, "F11"),
+        (0x79, "F10"),
+        (0x78, "F9"),
+        (0x77, "F8"),
+        (0x76, "F7"),
+        (0x75, "F6"),
+        (0x74, "F5"),
+        (0x73, "F4"),
+        (0x72, "F3"),
+        (0x71, "F2"),
+        (0x70, "F1"),
+        (0x24, "Home"),
+        (0x23, "End"),
+        (0x21, "Page Up"),
+        (0x22, "Page Down"),
+        (0xC0, "` (backtick)"),
+        (0x31, "1"),
+        (0x32, "2"),
+        (0x33, "3"),
+        (0x34, "4"),
+        (0x35, "5"),
+        (0x36, "6"),
+        (0x37, "7"),
+        (0x38, "8"),
+        (0x39, "9"),
+        (0x60, "Numpad 0"),
+        (0x61, "Numpad 1"),
+        (0x62, "Numpad 2"),
+        (0x63, "Numpad 3"),
+    ];
+
+    pub fn key_name(vk: u32) -> String {
+        Self::KEYS
+            .iter()
+            .find(|(k, _)| *k == vk)
+            .map(|(_, n)| n.to_string())
+            .unwrap_or_else(|| format!("key 0x{vk:02X}"))
+    }
+
+    pub fn label(&self) -> String {
+        let mut parts = Vec::new();
+        if self.ctrl {
+            parts.push("Ctrl".to_string());
+        }
+        if self.alt {
+            parts.push("Alt".to_string());
+        }
+        if self.shift {
+            parts.push("Shift".to_string());
+        }
+        if self.win {
+            parts.push("Win".to_string());
+        }
+        parts.push(Self::key_name(self.vk));
+        parts.join("+")
     }
 }
 
@@ -50,13 +166,20 @@ impl Default for InputProfile {
 #[serde(default)]
 pub struct Machine {
     pub name: String,
-    /// IP address or host name (used when this machine is the host).
+    /// IP address or host name (the host connects to it).
     pub address: String,
     pub port: u16,
     /// Its certificate fingerprint; this is what the link trusts.
     pub fingerprint: String,
     /// Optional, for Wake-on-LAN.
     pub mac: String,
+    /// Host only: connect to this machine whenever the link runs.
+    pub connect: bool,
+    /// Host only: the side of this desktop the machine sits on, for
+    /// screen-edge switching. `None` = hotkey only.
+    pub edge: Edge,
+    /// Host only: a shortcut that switches straight to this machine.
+    pub hotkey: Option<Hotkey>,
 }
 
 impl Default for Machine {
@@ -67,47 +190,66 @@ impl Default for Machine {
             port: 45454,
             fingerprint: String::new(),
             mac: String::new(),
+            connect: true,
+            edge: Edge::None,
+            hotkey: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Language {
+    /// Follow the Windows display language.
+    #[default]
+    System,
+    English,
+    Portuguese,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub role: Role,
-    /// Host only: address of the client machine.
+    /// 0.2 to 0.4: the single machine the link used. Kept for migration.
     pub peer_addr: String,
     pub port: u16,
-    /// SHA-256 fingerprint of the other machine's certificate.
+    /// 0.2 to 0.4: the single paired machine. Kept for migration.
     pub peer_fingerprint: String,
-    /// Name shown to the other machine.
+    /// Name shown to the other machines.
     pub machine_name: String,
-    /// Host only: on which side of this desktop the other machine sits.
-    /// `None` disables screen-edge switching (hotkey only).
+    /// 0.4 and earlier: one edge for the one machine. Kept for migration.
     pub edge: Edge,
+    /// Host: cycles between this PC and the connected machines.
+    pub hotkey: Hotkey,
     /// Switch the monitors' inputs whenever keyboard and mouse switch.
     pub switch_monitors: bool,
-    /// Copy clipboard text to the other machine on every switch.
+    /// Copy clipboard text, and copied files, on every switch.
     pub sync_clipboard: bool,
+    /// Copied files larger than this in total are not sent automatically.
+    pub clipboard_files_max_mb: u64,
+    /// Put windows back where they were when the monitors return.
+    pub restore_windows: bool,
     /// Start the link as soon as DeskBridge opens (once it is paired).
     pub auto_start_link: bool,
     /// Look for new releases on GitHub at start and every 6 hours.
     pub check_updates: bool,
-    /// Install new releases without asking (never while input is on the
-    /// other machine).
+    /// Install new releases without asking (never while input is on
+    /// another machine).
     pub auto_install_updates: bool,
     /// Keyed by the monitor id reported by DDC enumeration.
     pub profiles: HashMap<String, InputProfile>,
     /// Monitor ids in the order the user arranged them. Monitors switch in
     /// this order, and the Monitors tab lists them this way.
     pub monitor_order: Vec<String>,
-    /// Machines saved on the Machines tab. The one whose fingerprint equals
-    /// `peer_fingerprint` is the one the link uses.
+    /// Machines saved on the Machines tab.
     pub machines: Vec<Machine>,
     /// Announce this machine on the local network and list the others.
     pub discovery: bool,
     /// The user dismissed the "install DeskBridge" banner.
     pub install_prompt_dismissed: bool,
+    pub language: Language,
+    /// 0.5 migration ran (per-machine inputs and edges).
+    pub migrated_v5: bool,
 }
 
 impl Default for Config {
@@ -119,8 +261,11 @@ impl Default for Config {
             peer_fingerprint: String::new(),
             machine_name: default_name(),
             edge: Edge::None,
+            hotkey: Hotkey::default(),
             switch_monitors: true,
             sync_clipboard: true,
+            clipboard_files_max_mb: 512,
+            restore_windows: true,
             auto_start_link: true,
             check_updates: true,
             auto_install_updates: false,
@@ -129,6 +274,8 @@ impl Default for Config {
             machines: Vec::new(),
             discovery: true,
             install_prompt_dismissed: false,
+            language: Language::System,
+            migrated_v5: false,
         }
     }
 }
@@ -160,6 +307,23 @@ impl Config {
             .collect()
     }
 
+    /// The monitor inputs that show `target` (a machine fingerprint, or
+    /// `None` for this PC). Monitors that machine is not plugged into are
+    /// left out, so they stay where they are.
+    pub fn plan_for(&self, target: Option<&str>) -> Plan {
+        self.switch_plan()
+            .into_iter()
+            .map(|(id, p)| {
+                let value = match target {
+                    None => p.local,
+                    Some(fp) => p.input_for(fp),
+                };
+                (id, value)
+            })
+            .filter(|(_, v)| *v != NOT_CONNECTED)
+            .collect()
+    }
+
     /// Moves a monitor up (-1) or down (+1) in the order. `known` is the
     /// list currently on screen, so new monitors get a place first.
     pub fn move_monitor(&mut self, known: &[String], id: &str, delta: isize) {
@@ -177,6 +341,28 @@ impl Config {
         }
     }
 
+    pub fn machine_by_fp(&self, fingerprint: &str) -> Option<&Machine> {
+        let fp = identity::normalize(fingerprint);
+        self.machines
+            .iter()
+            .find(|m| identity::normalize(&m.fingerprint) == fp)
+    }
+
+    pub fn machine_name(&self, fingerprint: &str) -> String {
+        self.machine_by_fp(fingerprint)
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| "the other machine".into())
+    }
+
+    /// Fingerprints the link accepts: every saved machine.
+    pub fn trusted_fingerprints(&self) -> Vec<String> {
+        self.machines
+            .iter()
+            .map(|m| identity::normalize(&m.fingerprint))
+            .filter(|f| !f.is_empty())
+            .collect()
+    }
+
     pub fn path() -> PathBuf {
         identity::data_dir().join("deskbridge.json")
     }
@@ -192,8 +378,11 @@ impl Config {
         cfg
     }
 
-    /// Brings older configs up to date: the single paired peer of 0.2
-    /// becomes the first saved machine, and unidentified monitors go away.
+    /// Brings older configs up to date:
+    /// - 0.2: the single paired peer becomes the first saved machine;
+    /// - 0.5: the single "other machine" input and edge move onto that
+    ///   machine, so several machines can each have their own;
+    /// - unidentified monitors are dropped.
     pub fn migrate(&mut self) {
         if self.machines.is_empty() && !self.peer_fingerprint.trim().is_empty() {
             self.machines.push(Machine {
@@ -201,33 +390,29 @@ impl Config {
                 address: self.peer_addr.clone(),
                 port: self.port,
                 fingerprint: identity::normalize(&self.peer_fingerprint),
-                mac: String::new(),
+                ..Default::default()
             });
+        }
+        if !self.migrated_v5 {
+            let active = identity::normalize(&self.peer_fingerprint);
+            if let Some(m) = self
+                .machines
+                .iter_mut()
+                .find(|m| !active.is_empty() && identity::normalize(&m.fingerprint) == active)
+            {
+                if m.edge == Edge::None {
+                    m.edge = self.edge;
+                }
+                for p in self.profiles.values_mut() {
+                    p.inputs.entry(active.clone()).or_insert(p.remote);
+                }
+            }
+            self.migrated_v5 = true;
         }
         self.profiles
             .retain(|k, _| !crate::monitor::is_unidentified(k));
         self.monitor_order
             .retain(|k| !crate::monitor::is_unidentified(k));
-    }
-
-    /// The saved machine the link is set to, if any.
-    pub fn active_machine(&self) -> Option<usize> {
-        let fp = identity::normalize(&self.peer_fingerprint);
-        if fp.is_empty() {
-            return None;
-        }
-        self.machines
-            .iter()
-            .position(|m| identity::normalize(&m.fingerprint) == fp)
-    }
-
-    /// Makes a saved machine the one the link uses.
-    pub fn use_machine(&mut self, index: usize) {
-        if let Some(m) = self.machines.get(index) {
-            self.peer_fingerprint = identity::normalize(&m.fingerprint);
-            self.peer_addr = m.address.clone();
-            self.port = m.port;
-        }
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
@@ -252,45 +437,66 @@ mod tests {
         assert_eq!(cfg.role, Role::Client);
         assert_eq!(cfg.profiles["m1"].remote, 17);
         assert!(cfg.switch_monitors);
-        assert_eq!(cfg.edge, Edge::None);
+        assert_eq!(cfg.hotkey, Hotkey::key(0x91));
         assert!(cfg.profiles["m1"].enabled, "old profiles stay switched");
     }
 
     #[test]
-    fn migration_turns_the_old_peer_into_a_machine() {
+    fn migration_moves_the_old_peer_input_and_edge_onto_the_machine() {
         let mut cfg = Config {
             peer_addr: "192.168.1.50".into(),
             peer_fingerprint: "ab:cd".into(),
+            edge: Edge::Right,
             ..Default::default()
         };
         cfg.profiles
             .insert("Generic PnP Monitor".into(), InputProfile::default());
-        cfg.profiles
-            .insert("24G4ZR".into(), InputProfile::default());
+        cfg.profiles.insert(
+            "24G4ZR".into(),
+            InputProfile {
+                local: 0x0F,
+                remote: 0x12,
+                ..Default::default()
+            },
+        );
         cfg.migrate();
         assert_eq!(cfg.machines.len(), 1);
         assert_eq!(cfg.machines[0].address, "192.168.1.50");
-        assert_eq!(cfg.active_machine(), Some(0));
+        assert_eq!(cfg.machines[0].edge, Edge::Right);
+        assert_eq!(cfg.profiles["24G4ZR"].input_for("AB:CD"), 0x12);
         assert!(!cfg.profiles.contains_key("Generic PnP Monitor"));
-        assert!(cfg.profiles.contains_key("24G4ZR"));
         cfg.migrate();
         assert_eq!(cfg.machines.len(), 1, "migration runs once");
     }
 
     #[test]
-    fn using_a_machine_sets_the_link_target() {
+    fn plans_pick_each_machines_input_and_skip_unplugged_monitors() {
         let mut cfg = Config::default();
-        cfg.machines.push(Machine {
-            name: "Laptop".into(),
-            address: "10.0.0.7".into(),
-            port: 50000,
-            fingerprint: "11:22".into(),
-            mac: String::new(),
-        });
-        cfg.use_machine(0);
-        assert_eq!(cfg.peer_addr, "10.0.0.7");
-        assert_eq!(cfg.port, 50000);
-        assert_eq!(cfg.active_machine(), Some(0));
+        let mut aoc = InputProfile {
+            local: 0x0F,
+            ..Default::default()
+        };
+        aoc.set_input_for("aa", 0x12);
+        aoc.set_input_for("bb", 0x11);
+        let mut lenovo = InputProfile {
+            local: 0x11,
+            ..Default::default()
+        };
+        lenovo.set_input_for("aa", NOT_CONNECTED);
+        lenovo.set_input_for("bb", 0x0F);
+        cfg.profiles.insert("aoc".into(), aoc);
+        cfg.profiles.insert("lenovo".into(), lenovo);
+        cfg.monitor_order = vec!["aoc".into(), "lenovo".into()];
+
+        assert_eq!(
+            cfg.plan_for(None),
+            vec![("aoc".to_string(), 0x0F), ("lenovo".to_string(), 0x11)]
+        );
+        assert_eq!(cfg.plan_for(Some("AA")), vec![("aoc".to_string(), 0x12)]);
+        assert_eq!(
+            cfg.plan_for(Some("bb")),
+            vec![("aoc".to_string(), 0x11), ("lenovo".to_string(), 0x0F)]
+        );
     }
 
     #[test]
@@ -318,5 +524,17 @@ mod tests {
             vec!["third", "aoc", "lenovo"],
             "already first"
         );
+    }
+
+    #[test]
+    fn hotkey_labels() {
+        let hk = Hotkey {
+            vk: 0x31,
+            ctrl: true,
+            alt: true,
+            ..Hotkey::key(0)
+        };
+        assert_eq!(hk.label(), "Ctrl+Alt+1");
+        assert_eq!(Hotkey::default().label(), "Scroll Lock");
     }
 }

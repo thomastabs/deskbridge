@@ -8,15 +8,20 @@ mod app;
 mod config;
 mod core;
 mod discovery;
+mod elevate;
+mod files;
+mod i18n;
 mod identity;
 mod input;
 mod install;
 mod link;
+mod logfile;
 mod monitor;
 mod protocol;
 mod tls;
 mod tray;
 mod updater;
+mod winlayout;
 mod wol;
 
 use eframe::egui;
@@ -29,12 +34,15 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     let background = std::env::args().any(|a| a == "--background");
-    let after_update = std::env::args().any(|a| a == "--after-update");
+    // After an update or a restart as administrator, the previous copy is
+    // still exiting: wait for it.
+    let after_update = std::env::args().any(|a| a == "--after-update" || a == "--restarted");
     // One copy per user: a second launch just brings the running one forward.
     // After an update, wait for the previous version to exit first.
     if !tray::single_instance(after_update) {
         return Ok(());
     }
+    logfile::init();
     updater::cleanup_old();
     install::refresh_registration();
 

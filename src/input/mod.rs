@@ -18,11 +18,17 @@ mod unsupported;
 #[cfg(not(windows))]
 pub use self::unsupported::{lock_workstation, virtual_screen, warp_cursor, Capture, Injector};
 
-use crate::protocol::Message;
+use crate::config::Hotkey;
+use crate::protocol::{Edge, Message};
 
-/// Keyboard hotkey that toggles between machines (and always brings input
-/// back to the host). Scroll Lock is rarely used for anything else.
-pub const TOGGLE_HOTKEY_NAME: &str = "Scroll Lock";
+/// What a hotkey does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HotkeyAction {
+    /// Cycle: this PC -> each connected machine -> back to this PC.
+    Toggle,
+    /// Go to this machine (by fingerprint), or back home if already there.
+    Machine(String),
+}
 
 /// What the host-side capture reports to the controller.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -30,10 +36,85 @@ pub const TOGGLE_HOTKEY_NAME: &str = "Scroll Lock";
 pub enum CaptureEvent {
     /// A keyboard or mouse event to forward while in remote mode.
     Input(Message),
-    /// The toggle hotkey was pressed.
-    ToggleRequested,
-    /// The cursor reached the configured screen edge.
-    EdgeHit { pos: f32 },
+    /// A hotkey was pressed. Forwarding has already stopped (fail-safe);
+    /// the controller turns it back on if the new target is remote.
+    Hotkey(HotkeyAction),
+    /// The cursor reached one of the configured screen edges.
+    EdgeHit { edge: Edge, pos: f32 },
+}
+
+/// What the capture watches for.
+#[derive(Debug, Clone, Default)]
+pub struct CaptureConfig {
+    /// Screen edges that lead to a machine.
+    pub edges: Vec<Edge>,
+    pub hotkeys: Vec<(Hotkey, HotkeyAction)>,
+}
+
+/// Modifier bits, tracked by the hook from left/right key events.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod mods {
+    pub const CTRL: u8 = 1;
+    pub const ALT: u8 = 2;
+    pub const SHIFT: u8 = 4;
+    pub const WIN: u8 = 8;
+
+    /// The modifier bit for a left/right-specific virtual-key code.
+    pub fn bit(vk: u32) -> u8 {
+        match vk {
+            0xA2 | 0xA3 | 0x11 => CTRL,
+            0xA4 | 0xA5 | 0x12 => ALT,
+            0xA0 | 0xA1 | 0x10 => SHIFT,
+            0x5B | 0x5C => WIN,
+            _ => 0,
+        }
+    }
+
+    pub fn of(hk: &crate::config::Hotkey) -> u8 {
+        (if hk.ctrl { CTRL } else { 0 })
+            | (if hk.alt { ALT } else { 0 })
+            | (if hk.shift { SHIFT } else { 0 })
+            | (if hk.win { WIN } else { 0 })
+    }
+}
+
+/// The action for a key press with the given held modifiers, if any.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn match_hotkey(hotkeys: &[(Hotkey, HotkeyAction)], vk: u32, held: u8) -> Option<HotkeyAction> {
+    hotkeys
+        .iter()
+        .find(|(hk, _)| hk.vk == vk && mods::of(hk) == held)
+        .map(|(_, a)| a.clone())
 }
 
 pub type CaptureSink = Box<dyn Fn(CaptureEvent) + Send + Sync>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkeys_match_exact_modifiers_only() {
+        let keys = vec![
+            (Hotkey::key(0x91), HotkeyAction::Toggle),
+            (
+                Hotkey {
+                    vk: 0x31,
+                    ctrl: true,
+                    alt: true,
+                    ..Hotkey::key(0)
+                },
+                HotkeyAction::Machine("aa".into()),
+            ),
+        ];
+        assert_eq!(match_hotkey(&keys, 0x91, 0), Some(HotkeyAction::Toggle));
+        assert_eq!(match_hotkey(&keys, 0x91, mods::CTRL), None);
+        assert_eq!(
+            match_hotkey(&keys, 0x31, mods::CTRL | mods::ALT),
+            Some(HotkeyAction::Machine("aa".into()))
+        );
+        assert_eq!(match_hotkey(&keys, 0x31, mods::CTRL), None);
+        assert_eq!(mods::bit(0xA3), mods::CTRL);
+        assert_eq!(mods::bit(0x41), 0);
+    }
+}

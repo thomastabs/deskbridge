@@ -56,6 +56,16 @@ impl TrayState {
     }
 }
 
+/// Menu text, in the interface language. `install` contains `{0}` for the
+/// version.
+pub struct Labels {
+    pub open: String,
+    pub toggle: String,
+    pub no_update: String,
+    pub install: String,
+    pub quit: String,
+}
+
 /// Menu and icon actions the app reacts to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {

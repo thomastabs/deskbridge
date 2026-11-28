@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use crate::config::Role;
-use crate::identity::Identity;
+use crate::identity::{self, Identity};
 use crate::protocol::{self, Message, PROTOCOL_VERSION};
 use crate::tls;
 
@@ -38,6 +38,8 @@ pub enum LinkStatus {
         peer: String,
         /// The peer's app version, empty for 0.2.x.
         version: String,
+        /// The peer's certificate fingerprint (who it is).
+        fingerprint: String,
     },
 }
 
@@ -61,7 +63,8 @@ pub struct LinkParams {
     pub port: u16,
     /// Interface to listen on (client only).
     pub bind_addr: String,
-    pub peer_fingerprint: String,
+    /// Host: the one machine to connect to. Client: every machine allowed in.
+    pub peer_fingerprints: Vec<String>,
     pub name: String,
     pub identity: Arc<Identity>,
 }
@@ -102,6 +105,14 @@ impl Link {
     pub fn send(&self, msg: Message) {
         let _ = self.out.send(msg);
     }
+
+    /// A handle other threads can send through (file transfers).
+    pub fn sender(&self) -> Arc<dyn Fn(Message) + Send + Sync> {
+        let out = self.out.clone();
+        Arc::new(move |m| {
+            let _ = out.send(m);
+        })
+    }
 }
 
 impl Drop for Link {
@@ -132,7 +143,7 @@ async fn listen(
     stop_rx: &mut watch::Receiver<bool>,
     emit: &Emit,
 ) -> anyhow::Result<()> {
-    let acceptor = TlsAcceptor::from(tls::server_config(&p.identity, &p.peer_fingerprint)?);
+    let acceptor = TlsAcceptor::from(tls::server_config(&p.identity, &p.peer_fingerprints)?);
     let listener = TcpListener::bind((p.bind_addr.as_str(), p.port)).await?;
     let port = listener.local_addr()?.port();
     loop {
@@ -147,7 +158,16 @@ async fn listen(
             _ = stop_rx.changed() => return Ok(()),
         };
         match accepted {
-            Ok(Ok(stream)) => session(stream, addr.to_string(), p, out_rx, stop_rx, emit).await,
+            Ok(Ok(stream)) => {
+                let fp = stream
+                    .get_ref()
+                    .1
+                    .peer_certificates()
+                    .and_then(|c| c.first())
+                    .map(|c| identity::fingerprint(c))
+                    .unwrap_or_default();
+                session(stream, addr.to_string(), fp, p, out_rx, stop_rx, emit).await
+            }
             Ok(Err(e)) => emit(LinkEvent::Log(format!(
                 "rejected connection from {addr}: {e}"
             ))),
@@ -167,7 +187,8 @@ async fn connect(
     stop_rx: &mut watch::Receiver<bool>,
     emit: &Emit,
 ) -> anyhow::Result<()> {
-    let connector = TlsConnector::from(tls::client_config(&p.identity, &p.peer_fingerprint)?);
+    let target = p.peer_fingerprints.first().cloned().unwrap_or_default();
+    let connector = TlsConnector::from(tls::client_config(&p.identity, &target)?);
     let addr = format!("{}:{}", p.peer_addr.trim(), p.port);
     let mut last_error = String::new();
     loop {
@@ -188,7 +209,16 @@ async fn connect(
         match result {
             Ok(Ok(stream)) => {
                 last_error.clear();
-                session(stream, addr.clone(), p, out_rx, stop_rx, emit).await;
+                session(
+                    stream,
+                    addr.clone(),
+                    identity::normalize(&target),
+                    p,
+                    out_rx,
+                    stop_rx,
+                    emit,
+                )
+                .await;
             }
             Ok(Err(e)) => {
                 let msg = format!("cannot connect to {addr}: {e:#}");
@@ -222,9 +252,11 @@ async fn write_msg<W: AsyncWrite + Unpin>(w: &mut W, msg: &Message) -> anyhow::R
 }
 
 /// Runs one connected session until it ends, then reports the disconnect.
+#[allow(clippy::too_many_arguments)]
 async fn session<S>(
     stream: S,
     addr: String,
+    fingerprint: String,
     p: &LinkParams,
     out_rx: &mut mpsc::UnboundedReceiver<Message>,
     stop_rx: &mut watch::Receiver<bool>,
@@ -278,6 +310,7 @@ async fn session<S>(
     emit(LinkEvent::Status(LinkStatus::Connected {
         peer: peer.clone(),
         version: peer_version,
+        fingerprint,
     }));
 
     let mut heartbeat = tokio::time::interval(HEARTBEAT);
@@ -364,7 +397,7 @@ mod tests {
                 peer_addr: "127.0.0.1".into(),
                 port,
                 bind_addr: "127.0.0.1".into(),
-                peer_fingerprint: peer_fp.into(),
+                peer_fingerprints: vec![peer_fp.into()],
                 name: format!("{role:?}"),
                 identity: me.clone(),
             },
@@ -417,7 +450,10 @@ mod tests {
             .expect("client got a message");
         assert!(matches!(got, LinkEvent::Message(m) if m == key));
 
-        client.send(Message::Leave { pos: 0.5 });
+        client.send(Message::Leave {
+            pos: 0.5,
+            plan: vec![],
+        });
         let got =
             wait_for(&host_rx, |e| matches!(e, LinkEvent::Message(_))).expect("host got a message");
         assert!(matches!(got, LinkEvent::Message(Message::Leave { .. })));

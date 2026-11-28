@@ -11,7 +11,7 @@ use std::time::Duration;
 use ddc_hi::{Ddc, Display};
 use eframe::egui;
 
-use crate::config::InputProfile;
+use crate::protocol::Plan;
 
 /// MCCS VCP feature code for "input source".
 pub const INPUT_SOURCE: u8 = 0x60;
@@ -35,11 +35,10 @@ pub enum Cmd {
     ReadCapabilities {
         id: String,
     },
-    /// Switch the monitors in `plan`, in that order, to the given side.
-    /// With `quiet`, failures are not reported (used for fallbacks).
-    SwitchAll {
-        to_remote: bool,
-        plan: Vec<(String, InputProfile)>,
+    /// Select these inputs, in order. With `quiet`, failures are not
+    /// reported (used for best-effort fallbacks).
+    Apply {
+        plan: Plan,
         quiet: bool,
     },
 }
@@ -252,40 +251,31 @@ fn worker(cmd_rx: Receiver<Cmd>, ev_tx: Sender<Event>, ctx: egui::Context) {
                 thread::sleep(Duration::from_secs(3));
                 refresh(&mut displays);
             }
-            Cmd::SwitchAll {
-                to_remote,
-                plan,
-                quiet,
-            } => {
+            Cmd::Apply { plan, quiet } => {
                 if displays.is_empty() {
                     displays = enumerate(&send, &[]);
                 }
-                let side = if to_remote {
-                    "other machine"
-                } else {
-                    "this machine"
-                };
                 if plan.is_empty() && !quiet {
                     send(Event::Info(
-                        "no monitors are set to switch (Monitors tab)".into(),
+                        "no monitors to switch for that machine (Monitors tab)".into(),
                     ));
                 }
-                for (id, p) in &plan {
-                    let name = if p.label.trim().is_empty() {
-                        id.clone()
-                    } else {
-                        p.label.clone()
-                    };
-                    let value = if to_remote { p.remote } else { p.local };
-                    match set_input(&mut displays, &send, id, &name, value) {
+                for (id, value) in &plan {
+                    let name = displays
+                        .iter()
+                        .find(|k| &k.key == id)
+                        .map(|k| k.name.clone())
+                        .unwrap_or(id.clone());
+                    match set_input(&mut displays, &send, id, &name, *value) {
                         Ok(()) => send(Event::Info(format!(
-                            "{name}: switched to {side} (0x{value:02X})"
+                            "{name}: switched to {}",
+                            input_name(*value)
                         ))),
                         Err(e) if !quiet => send(Event::Error(e)),
                         Err(_) => {}
                     }
                 }
-                if !quiet {
+                if !quiet && !plan.is_empty() {
                     thread::sleep(Duration::from_secs(3));
                     refresh(&mut displays);
                 }
