@@ -83,7 +83,7 @@ This PC to a machine (hotkey, shortcut, edge or button):
 2. The controller saves window placements, then switches the monitors itself
    (its signal is on screen).
 3. It turns on forwarding (hooks swallow local input; the cursor is parked in
-   the middle), sends the clipboard (text, or copied files up to the limit),
+   the middle), sends the clipboard text,
    then `Enter { edge, pos, return_plan }`.
 4. The machine places its cursor on the matching edge, restores its own saved
    window placements if it has any, and starts injecting.
@@ -122,8 +122,8 @@ Newline-delimited JSON over the TLS stream (`src/protocol.rs`).
 - `Clipboard { text }` (up to 1 MB), `Heartbeat` (every second; 5 seconds of
   silence ends the session).
 - `FileOffer`, `FileChunk` (base64), `FileDone`, `FileAck`, `FileCancel`:
-  file transfer. Files of one copy share a batch; a pasted batch goes on the
-  receiver's clipboard when complete.
+  file transfer, started from the Files tab. Files sent together share a
+  batch, so a copied folder keeps its structure.
 
 ## Input capture and injection (Windows)
 

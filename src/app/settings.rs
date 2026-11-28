@@ -154,24 +154,11 @@ impl App {
             )
             .changed();
         save |= ui
-            .checkbox(
-                &mut self.cfg.sync_clipboard,
-                tr("Copy the clipboard (text and copied files)"),
-            )
+            .checkbox(&mut self.cfg.sync_clipboard, tr("Copy clipboard text"))
             .changed();
-        ui.horizontal(|ui| {
-            ui.label(tr("Copied files up to"));
-            save |= ui
-                .add(
-                    egui::DragValue::new(&mut self.cfg.clipboard_files_max_mb)
-                        .range(1..=100_000)
-                        .suffix(" MB"),
-                )
-                .lost_focus();
-            ui.label(tr(
-                "are sent automatically; bigger ones go through the Files tab.",
-            ));
-        });
+        ui.weak(tr(
+            "Files are sent from the Files tab, or by dropping them on this window.",
+        ));
         ui.separator();
 
         ui.heading(tr("Startup"));

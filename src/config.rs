@@ -28,8 +28,9 @@ pub const NOT_CONNECTED: u16 = 0;
 pub struct InputProfile {
     /// The VCP 0x60 input this machine is connected to.
     pub local: u16,
-    /// The input "the other machine" uses (0.4 and earlier); the fallback
-    /// for machines without an entry in `inputs`.
+    /// The input "the other machine" used in 0.4 and earlier. Only read by
+    /// the migrations; machines without an entry in `inputs` are not
+    /// connected to this monitor.
     pub remote: u16,
     /// Input per machine, keyed by fingerprint. `NOT_CONNECTED` = not
     /// plugged into this monitor.
@@ -59,7 +60,7 @@ impl InputProfile {
         self.inputs
             .get(&identity::normalize(fingerprint))
             .copied()
-            .unwrap_or(self.remote)
+            .unwrap_or(NOT_CONNECTED)
     }
 
     pub fn set_input_for(&mut self, fingerprint: &str, value: u16) {
@@ -223,10 +224,8 @@ pub struct Config {
     pub hotkey: Hotkey,
     /// Switch the monitors' inputs whenever keyboard and mouse switch.
     pub switch_monitors: bool,
-    /// Copy clipboard text, and copied files, on every switch.
+    /// Copy clipboard text on every switch (files go through the Files tab).
     pub sync_clipboard: bool,
-    /// Copied files larger than this in total are not sent automatically.
-    pub clipboard_files_max_mb: u64,
     /// Put windows back where they were when the monitors return.
     pub restore_windows: bool,
     /// Start the link as soon as DeskBridge opens (once it is paired).
@@ -250,6 +249,8 @@ pub struct Config {
     pub language: Language,
     /// 0.5 migration ran (per-machine inputs and edges).
     pub migrated_v5: bool,
+    /// 0.6 migration ran (no fallback input for unconfigured machines).
+    pub migrated_v6: bool,
 }
 
 impl Default for Config {
@@ -264,7 +265,6 @@ impl Default for Config {
             hotkey: Hotkey::default(),
             switch_monitors: true,
             sync_clipboard: true,
-            clipboard_files_max_mb: 512,
             restore_windows: true,
             auto_start_link: true,
             check_updates: true,
@@ -276,6 +276,7 @@ impl Default for Config {
             install_prompt_dismissed: false,
             language: Language::System,
             migrated_v5: false,
+            migrated_v6: false,
         }
     }
 }
@@ -409,6 +410,19 @@ impl Config {
             }
             self.migrated_v5 = true;
         }
+        if !self.migrated_v6 {
+            // Until 0.6 a machine without its own input used the old "other
+            // machine" value. Keep that working for a single laptop.
+            if let [m] = self.machines.as_slice() {
+                let fp = identity::normalize(&m.fingerprint);
+                if !fp.is_empty() {
+                    for p in self.profiles.values_mut() {
+                        p.inputs.entry(fp.clone()).or_insert(p.remote);
+                    }
+                }
+            }
+            self.migrated_v6 = true;
+        }
         self.profiles
             .retain(|k, _| !crate::monitor::is_unidentified(k));
         self.monitor_order
@@ -467,6 +481,51 @@ mod tests {
         assert!(!cfg.profiles.contains_key("Generic PnP Monitor"));
         cfg.migrate();
         assert_eq!(cfg.machines.len(), 1, "migration runs once");
+    }
+
+    #[test]
+    fn machines_without_an_input_are_not_connected() {
+        let p = InputProfile {
+            remote: 0x11,
+            ..Default::default()
+        };
+        assert_eq!(p.input_for("aa"), NOT_CONNECTED);
+    }
+
+    #[test]
+    fn v6_migration_keeps_a_single_laptop_switching() {
+        let mut cfg = Config {
+            migrated_v5: true,
+            ..Default::default()
+        };
+        cfg.machines.push(Machine {
+            fingerprint: "aa:bb".into(),
+            ..Default::default()
+        });
+        cfg.profiles.insert(
+            "aoc".into(),
+            InputProfile {
+                remote: 0x12,
+                ..Default::default()
+            },
+        );
+        cfg.migrate();
+        assert_eq!(cfg.profiles["aoc"].input_for("AABB"), 0x12);
+
+        // With two machines nothing is guessed.
+        let mut two = Config {
+            migrated_v5: true,
+            ..Default::default()
+        };
+        for fp in ["aa", "bb"] {
+            two.machines.push(Machine {
+                fingerprint: fp.into(),
+                ..Default::default()
+            });
+        }
+        two.profiles.insert("aoc".into(), InputProfile::default());
+        two.migrate();
+        assert_eq!(two.profiles["aoc"].input_for("aa"), NOT_CONNECTED);
     }
 
     #[test]

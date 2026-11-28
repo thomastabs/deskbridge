@@ -57,6 +57,8 @@ pub struct App {
     active: Option<String>,
     /// Transfers by id, newest last.
     transfers: Vec<Progress>,
+    /// Files received since the Files tab was last opened.
+    unseen_files: usize,
     /// Files tab: where to send (fingerprint).
     file_target: Option<String>,
     /// Native window handle, for showing and hiding from the tray.
@@ -222,6 +224,7 @@ impl App {
             statuses: HashMap::new(),
             active: None,
             transfers: Vec::new(),
+            unseen_files: 0,
             file_target: None,
             hwnd,
             tray_ok: tray_result.is_ok(),
@@ -376,6 +379,9 @@ impl App {
                 UiEvent::Active(a) => self.active = a,
                 UiEvent::Log(s) => self.show_log(s),
                 UiEvent::Transfer(p) => {
+                    if p.incoming && p.state == crate::files::TransferState::Done {
+                        self.unseen_files += 1;
+                    }
                     match self
                         .transfers
                         .iter_mut()
@@ -805,7 +811,15 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Machines, tr("Machines"));
                 ui.selectable_value(&mut self.tab, Tab::Monitors, tr("Monitors"));
-                ui.selectable_value(&mut self.tab, Tab::Files, tr("Files"));
+                let files = if self.unseen_files > 0 && self.tab != Tab::Files {
+                    format!("{} ({})", tr("Files"), self.unseen_files)
+                } else {
+                    tr("Files").to_string()
+                };
+                ui.selectable_value(&mut self.tab, Tab::Files, files);
+                if self.tab == Tab::Files {
+                    self.unseen_files = 0;
+                }
                 ui.selectable_value(&mut self.tab, Tab::Settings, tr("Settings"));
                 let updates = if matches!(self.update_state, UpdateState::Available(_)) {
                     format!("{} (1)", tr("Updates"))

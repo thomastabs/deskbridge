@@ -161,8 +161,7 @@ struct Incoming {
 struct Batch {
     total: u32,
     finished: u32,
-    paste: bool,
-    /// Top-level items, for the clipboard.
+    /// Top-level items saved, for the log.
     roots: Vec<PathBuf>,
     /// First name component as sent -> as saved (renamed on clashes).
     renames: HashMap<String, String>,
@@ -175,10 +174,12 @@ pub struct Transfers {
     inc: HashMap<(String, u64), Incoming>,
     batches: HashMap<(String, u64), Batch>,
     report: Report,
+    /// Where received files go.
+    inbox: PathBuf,
 }
 
 impl Transfers {
-    pub fn new(report: Report) -> Self {
+    pub fn new(report: Report, inbox: PathBuf) -> Self {
         // Ids only need to be unique per sender; start from the clock so a
         // restart does not reuse ids a receiver may still hold.
         let seed = std::time::SystemTime::now()
@@ -191,11 +192,12 @@ impl Transfers {
             inc: HashMap::new(),
             batches: HashMap::new(),
             report,
+            inbox,
         }
     }
 
     /// Starts sending `items` to `peer` on a background thread.
-    pub fn send(&mut self, peer: &str, items: Vec<Item>, paste: bool, send: SendFn) {
+    pub fn send(&mut self, peer: &str, items: Vec<Item>, send: SendFn) {
         if items.is_empty() {
             return;
         }
@@ -240,7 +242,7 @@ impl Transfers {
                         batch_total,
                         name: item.name.clone(),
                         size: item.size,
-                        paste,
+                        paste: false,
                     });
                     match send_one(id, &item, &send, &acked, &cancel, &|done| {
                         report(p(done, TransferState::Running))
@@ -308,8 +310,8 @@ impl Transfers {
         }
     }
 
-    /// Handles a file message from `peer`. Returns files to put on the
-    /// clipboard when a pasted batch is complete.
+    /// Handles a file message from `peer`. When the last file of a batch is
+    /// in, returns the top-level files and folders saved.
     pub fn on_message(
         &mut self,
         peer: &str,
@@ -334,18 +336,17 @@ impl Transfers {
                 batch_total,
                 name,
                 size,
-                paste,
+                ..
             } => {
                 let key = (peer.to_string(), id);
                 let bkey = (peer.to_string(), batch);
                 let b = self.batches.entry(bkey.clone()).or_insert(Batch {
                     total: batch_total,
                     finished: 0,
-                    paste,
                     roots: Vec::new(),
                     renames: HashMap::new(),
                 });
-                match open_incoming(&name, b) {
+                match open_incoming(&self.inbox, &name, b) {
                     Ok((part, target, file)) => {
                         self.inc.insert(
                             key,
@@ -467,8 +468,8 @@ impl Transfers {
         None
     }
 
-    /// Counts a finished file of a batch; returns the clipboard list when a
-    /// pasted batch is complete.
+    /// Counts a finished file of a batch; returns what was saved when the
+    /// batch is complete.
     fn batch_step(&mut self, key: &(String, u64)) -> Option<Vec<PathBuf>> {
         let b = self.batches.get_mut(key)?;
         b.finished += 1;
@@ -477,30 +478,33 @@ impl Transfers {
         }
         let b = self.batches.remove(key)?;
         let roots: Vec<PathBuf> = b.roots.into_iter().filter(|p| p.exists()).collect();
-        (b.paste && !roots.is_empty()).then_some(roots)
+        (!roots.is_empty()).then_some(roots)
     }
 }
 
 /// Creates the `.part` file for a received name inside the inbox.
-fn open_incoming(name: &str, b: &mut Batch) -> anyhow::Result<(PathBuf, PathBuf, File)> {
+fn open_incoming(
+    dir: &Path,
+    name: &str,
+    b: &mut Batch,
+) -> anyhow::Result<(PathBuf, PathBuf, File)> {
     let mut parts = clean_name(name);
     anyhow::ensure!(!parts.is_empty(), "empty file name");
-    let dir = inbox();
-    fs::create_dir_all(&dir)?;
+    fs::create_dir_all(dir)?;
     // The first component is renamed once per batch on a clash, so all
     // files of a copied folder end up in the same (renamed) folder.
     let first = parts[0].clone();
     let saved_first = match b.renames.get(&first) {
         Some(s) => s.clone(),
         None => {
-            let s = unique(&dir, &first);
+            let s = unique(dir, &first);
             b.renames.insert(first, s.clone());
             b.roots.push(dir.join(&s));
             s
         }
     };
     parts[0] = saved_first;
-    let mut target = dir.clone();
+    let mut target = dir.to_path_buf();
     for p in &parts {
         target.push(p);
     }
@@ -615,11 +619,7 @@ mod tests {
         let big: Vec<u8> = (0..(FILE_CHUNK_BYTES * 9 + 123)).map(|i| i as u8).collect();
         fs::write(src.join("big.bin"), &big).unwrap();
         fs::write(src.join("sub").join("small.txt"), "hello").unwrap();
-        let home = base.join("home");
-        fs::create_dir_all(&home).unwrap();
-        // inbox() reads these.
-        std::env::set_var("USERPROFILE", &home);
-        std::env::set_var("HOME", &home);
+        let inbox_dir = base.join("inbox");
 
         let items = expand(std::slice::from_ref(&src));
         assert_eq!(items.len(), 2);
@@ -630,31 +630,30 @@ mod tests {
         let progress = Arc::new(Mutex::new(Vec::<Progress>::new()));
         let p2 = progress.clone();
         let report: Report = Arc::new(move |p| p2.lock().unwrap().push(p));
-        let mut a = Transfers::new(report.clone());
-        let mut b = Transfers::new(report);
+        let mut a = Transfers::new(report.clone(), base.join("unused"));
+        let mut b = Transfers::new(report, inbox_dir.clone());
         let to_b = Mutex::new(to_b);
         a.send(
             "B",
             items,
-            true,
             Arc::new(move |m| {
                 let _ = to_b.lock().unwrap().send(m);
             }),
         );
-        let mut pasted = None;
+        let mut saved = None;
         let deadline = Instant::now() + Duration::from_secs(20);
-        while pasted.is_none() && Instant::now() < deadline {
+        while saved.is_none() && Instant::now() < deadline {
             let Ok(m) = from_a.recv_timeout(Duration::from_millis(100)) else {
                 continue;
             };
             let mut replies = Vec::new();
-            pasted = b.on_message("A", m, |r| replies.push(r));
+            saved = b.on_message("A", m, |r| replies.push(r));
             for r in replies {
                 a.on_message("B", r, |_| {});
             }
         }
-        let roots = pasted.expect("batch completed with paste");
-        let dest = inbox().join("folder");
+        let roots = saved.expect("batch completed");
+        let dest = inbox_dir.join("folder");
         assert_eq!(roots, vec![dest.clone()]);
         assert_eq!(fs::read(dest.join("big.bin")).unwrap(), big);
         assert_eq!(

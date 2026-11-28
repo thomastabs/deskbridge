@@ -118,8 +118,8 @@ pub enum Message {
     ApplyPlan {
         plan: Plan,
     },
-    /// A file is coming. Files of one copy-paste share a `batch`; when all
-    /// `batch_total` have arrived and `paste` is set, they go on the clipboard.
+    /// A file is coming. Files sent together share a `batch` of
+    /// `batch_total` files. `paste` is unused since 0.6 (always false).
     /// `name` may contain `/` for files inside a copied folder.
     FileOffer {
         id: u64,

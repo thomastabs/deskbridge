@@ -98,8 +98,7 @@ runs** (Machines, Edit) decides which machines it connects to.
 - With **Switch monitor inputs** on, the monitors follow automatically, and
   with **Put windows back where they were** on, windows return to their
   positions when the monitors come back.
-- With **Copy the clipboard** on, copied text and copied files (up to the
-  size limit) go along on every switch.
+- With **Copy clipboard text** on, copied text goes along on every switch.
 
 ### Safety nets
 
@@ -112,8 +111,6 @@ runs** (Machines, Edit) decides which machines it connects to.
 
 - **Files** tab: pick the machine, then **Send files...** or **Send a
   folder...**. Dropping files on the DeskBridge window sends them too.
-- Copy files in Explorer and switch machines: they are sent and put on the
-  other machine's clipboard, ready to paste.
 - Received files go to `Downloads\DeskBridge`.
 
 ## Administrator mode
@@ -193,7 +190,6 @@ start and every 6 hours (you can turn this off).
   "switch_monitors": true,
   "restore_windows": true,
   "sync_clipboard": true,
-  "clipboard_files_max_mb": 512,
   "auto_start_link": true,
   "language": "System",
   "machines": [

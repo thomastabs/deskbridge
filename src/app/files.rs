@@ -97,9 +97,8 @@ impl App {
             }
         });
         ui.weak(tr(
-            "You can also drop files on this window, or copy files and switch machines: \
-             they are pasted on the other side (Settings sets the size limit). Received \
-             files are saved in Downloads\\DeskBridge.",
+            "You can also drop files on this window. Received files are saved in \
+             Downloads\\DeskBridge. Only text is copied with the clipboard.",
         ));
         ui.separator();
 
