@@ -56,6 +56,8 @@ pub struct Config {
     pub switch_monitors: bool,
     /// Copy clipboard text to the other machine on every switch.
     pub sync_clipboard: bool,
+    /// Start the link as soon as DeskBridge opens (once it is paired).
+    pub auto_start_link: bool,
     /// Keyed by the monitor id reported by DDC enumeration.
     pub profiles: HashMap<String, InputProfile>,
 }
@@ -71,6 +73,7 @@ impl Default for Config {
             edge: Edge::None,
             switch_monitors: true,
             sync_clipboard: true,
+            auto_start_link: true,
             profiles: HashMap::new(),
         }
     }

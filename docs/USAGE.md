@@ -77,6 +77,21 @@ The status dot turns green on both when they are connected.
 - If the link drops, input returns to the PC, every held key on the laptop is
   released, and the monitors are switched back to the PC.
 
+## Tray and background mode
+
+- DeskBridge puts an icon in the notification area. Its colour shows the state:
+  grey (link off), yellow (waiting), green (connected), blue (keyboard and
+  mouse on the other machine). Hover it for the details.
+- Left-click it to open the window. Right-click for **Open DeskBridge**,
+  **Switch machines** and **Quit**.
+- Closing the window only hides it; the link keeps running. Use **Quit** in the
+  tray menu to exit.
+- **Start with Windows** (Link tab) adds DeskBridge to your sign-in apps, hidden
+  in the tray. It points at the exe's current location, so move the exe to its
+  final folder first.
+- **Start the link when DeskBridge opens** connects automatically once paired.
+- `deskbridge.exe --background` starts hidden in the tray.
+
 ## Config file
 
 `%APPDATA%\DeskBridge\deskbridge.json`:
@@ -91,8 +106,10 @@ The status dot turns green on both when they are connected.
   "edge": "None",
   "switch_monitors": true,
   "sync_clipboard": true,
+  "auto_start_link": true,
   "profiles": {
-    "<monitor id>": { "local": 15, "remote": 17 }
+    "24G4ZR": { "local": 15, "remote": 17 },
+    "E24-29": { "local": 17, "remote": 15 }
   }
 }
 ```
@@ -104,6 +121,16 @@ The status dot turns green on both when they are connected.
 **No monitors are listed**
 - Enable DDC/CI in the monitor's on-screen menu, then press Refresh.
 - Try another cable or port. Some docks, adapters and KVMs block DDC.
+
+**A monitor shows as "Generic PnP Monitor"**
+- Windows does not report model names, so DeskBridge reads them from the
+  capabilities string. If that fails (DDC/CI off, or the monitor is busy
+  switching), press Refresh once the monitor has settled.
+
+**A monitor jumps straight back after switching**
+- With nothing connected to the target input, many monitors find no signal and
+  return to the last active input. Test with the other machine plugged in and
+  awake.
 
 **"Input source not readable"**
 - DDC/CI is off, the monitor does not support reading `0x60`, or the monitor is

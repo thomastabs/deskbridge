@@ -30,7 +30,8 @@
 
 ## Milestone 4: polish
 
-- [ ] Tray icon, start minimised, auto-start with Windows
+- [x] Tray icon with status colour, close to tray, start with Windows
+- [ ] Single-instance guard (a second copy would fight over the hooks)
 - [ ] Configurable hotkey
 - [ ] Machine and monitor layout editor in the GUI
 - [ ] Optional elevated mode or service for UAC prompts and the lock screen
