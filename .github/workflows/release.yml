@@ -1,9 +1,11 @@
 name: Release
 
-# Push a tag like v0.2.0 (matching the version in Cargo.toml) to publish a
-# release. The app's updater looks for deskbridge.exe and deskbridge.exe.sha256.
+# Publishes a release when main gets a version (Cargo.toml) that has no
+# release yet. Pushing a tag like v0.2.0 by hand still works. The app's
+# updater looks for deskbridge.exe and deskbridge.exe.sha256.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 
 permissions:
@@ -19,33 +21,49 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Check the tag matches Cargo.toml
+      - name: Work out the version
+        id: version
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+          tag="v$version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$tag" != "$GITHUB_REF_NAME" ]; then
             echo "Cargo.toml says $version but the tag is $GITHUB_REF_NAME"
             exit 1
           fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is already released; nothing to do"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Test
+        if: steps.version.outputs.skip == 'false'
         run: cargo test
 
       - name: Build
+        if: steps.version.outputs.skip == 'false'
         run: cargo build --release
 
       - name: Checksum
+        if: steps.version.outputs.skip == 'false'
         shell: bash
         working-directory: target/release
         run: sha256sum deskbridge.exe > deskbridge.exe.sha256
 
       - name: Publish
+        if: steps.version.outputs.skip == 'false'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME"
+          gh release create "${{ steps.version.outputs.tag }}"
           target/release/deskbridge.exe
           target/release/deskbridge.exe.sha256
-          --title "DeskBridge $GITHUB_REF_NAME"
+          --target "$GITHUB_SHA"
+          --title "DeskBridge ${{ steps.version.outputs.tag }}"
           --generate-notes
