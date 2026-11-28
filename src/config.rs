@@ -121,6 +121,7 @@ impl Hotkey {
         (0x71, "F2"),
         (0x70, "F1"),
         (0x24, "Home"),
+        (0x08, "Backspace"),
         (0x23, "End"),
         (0x21, "Page Up"),
         (0x22, "Page Down"),

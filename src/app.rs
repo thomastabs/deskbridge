@@ -65,6 +65,8 @@ pub struct App {
     vcp: HashMap<(String, u8), u16>,
     /// Input test results by monitor.
     tested: HashMap<String, Vec<(u16, String)>>,
+    /// "Send to" entries last written, to avoid rewriting them on every save.
+    send_to_written: Option<Vec<(String, String)>>,
     /// Name typed for a new monitor scene.
     new_scene: String,
     /// Files received since the Files tab was last opened.
@@ -324,6 +326,7 @@ impl App {
             vcp: HashMap::new(),
             tested: HashMap::new(),
             new_scene: String::new(),
+            send_to_written: None,
             unseen_files: 0,
             file_target: None,
             hwnd,
@@ -432,8 +435,12 @@ impl App {
         } else {
             Vec::new()
         };
-        if let Err(e) = install::sync_send_to(&list) {
-            self.push_log(format!("ERROR: Send to menu: {e:#}"));
+        if self.send_to_written.as_ref() == Some(&list) {
+            return;
+        }
+        match install::sync_send_to(&list) {
+            Ok(()) => self.send_to_written = Some(list),
+            Err(e) => self.push_log(format!("ERROR: Send to menu: {e:#}")),
         }
     }
 
