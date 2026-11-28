@@ -6,10 +6,18 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump when a change to `Message` would break an older peer.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 
 /// Clipboard text above this size is not synced.
 pub const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
+
+/// Raw bytes per file chunk (sent base64-encoded). Small enough that input
+/// events never wait long behind a chunk on the shared connection.
+pub const FILE_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Monitor inputs to select: (monitor key, VCP 0x60 value). Monitor keys are
+/// model names, the same on every machine.
+pub type Plan = Vec<(String, u16)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MouseButton {
@@ -44,16 +52,6 @@ impl Edge {
     }
 
     pub const ALL: [Edge; 5] = [Edge::None, Edge::Left, Edge::Right, Edge::Top, Edge::Bottom];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Edge::None => "None (hotkey only)",
-            Edge::Left => "Left",
-            Edge::Right => "Right",
-            Edge::Top => "Top",
-            Edge::Bottom => "Bottom",
-        }
-    }
 }
 
 /// Actions one machine can ask the other to perform.
@@ -97,21 +95,57 @@ pub enum Message {
     /// Host to client: you now own the keyboard and mouse. `edge` is the side
     /// of the host the client sits on (`None` when switched by hotkey) and
     /// `pos` is where along that edge the cursor left, from 0.0 to 1.0.
+    /// `return_plan` puts the monitors back on the host; the client applies it
+    /// if the link drops while it owns them.
     Enter {
         edge: Edge,
         pos: f32,
+        #[serde(default)]
+        return_plan: Plan,
     },
-    /// Input goes back to the host. Sent by either side. `pos` is where along
-    /// the edge the cursor left the client, from 0.0 to 1.0.
+    /// Input goes back to the host. From the host it carries the monitor
+    /// `plan` the client must apply (its signal is the one on screen). From
+    /// the client it asks to give control back (edge reached), with no plan.
     Leave {
         pos: f32,
+        #[serde(default)]
+        plan: Plan,
     },
     Clipboard {
         text: String,
     },
-    /// Ask the peer to switch the monitors' input source.
-    SwitchMonitors {
-        to_remote: bool,
+    /// Apply these monitor inputs (sent to whoever is on screen).
+    ApplyPlan {
+        plan: Plan,
+    },
+    /// A file is coming. Files of one copy-paste share a `batch`; when all
+    /// `batch_total` have arrived and `paste` is set, they go on the clipboard.
+    /// `name` may contain `/` for files inside a copied folder.
+    FileOffer {
+        id: u64,
+        batch: u64,
+        batch_total: u32,
+        name: String,
+        size: u64,
+        paste: bool,
+    },
+    /// Base64 data at `offset`.
+    FileChunk {
+        id: u64,
+        offset: u64,
+        data: String,
+    },
+    FileDone {
+        id: u64,
+    },
+    /// Receiver: everything up to `received` bytes arrived.
+    FileAck {
+        id: u64,
+        received: u64,
+    },
+    FileCancel {
+        id: u64,
+        reason: String,
     },
     Heartbeat,
 }
@@ -166,12 +200,35 @@ mod tests {
             Message::Enter {
                 edge: Edge::Right,
                 pos: 0.25,
+                return_plan: vec![("24G4ZR".into(), 0x0F)],
             },
-            Message::Leave { pos: 0.5 },
+            Message::Leave {
+                pos: 0.5,
+                plan: vec![("24G4ZR".into(), 0x12), ("E24-29".into(), 0x0F)],
+            },
+            Message::ApplyPlan { plan: vec![] },
+            Message::FileOffer {
+                id: 1,
+                batch: 7,
+                batch_total: 2,
+                name: "docs/report.pdf".into(),
+                size: 123,
+                paste: true,
+            },
+            Message::FileChunk {
+                id: 1,
+                offset: 0,
+                data: "aGVsbG8=".into(),
+            },
+            Message::FileDone { id: 1 },
+            Message::FileAck { id: 1, received: 5 },
+            Message::FileCancel {
+                id: 1,
+                reason: "too big".into(),
+            },
             Message::Clipboard {
                 text: "olá\nmundo".into(),
             },
-            Message::SwitchMonitors { to_remote: true },
             Message::Heartbeat,
         ];
         for msg in msgs {
@@ -207,6 +264,10 @@ mod tests {
     fn input_classification() {
         assert!(Message::MouseMove { dx: 1, dy: 0 }.is_input());
         assert!(!Message::Heartbeat.is_input());
-        assert!(!Message::Leave { pos: 0.0 }.is_input());
+        assert!(!Message::Leave {
+            pos: 0.0,
+            plan: vec![]
+        }
+        .is_input());
     }
 }

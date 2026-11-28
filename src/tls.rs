@@ -22,21 +22,26 @@ fn provider() -> Arc<CryptoProvider> {
 
 #[derive(Debug)]
 struct Pinned {
-    expected: String,
+    /// Fingerprints that are accepted (the paired machines).
+    expected: Vec<String>,
     provider: Arc<CryptoProvider>,
 }
 
 impl Pinned {
-    fn new(expected: &str, provider: Arc<CryptoProvider>) -> Self {
+    fn new(expected: &[String], provider: Arc<CryptoProvider>) -> Self {
         Self {
-            expected: identity::normalize(expected),
+            expected: expected
+                .iter()
+                .map(|f| identity::normalize(f))
+                .filter(|f| !f.is_empty())
+                .collect(),
             provider,
         }
     }
 
     fn check(&self, cert: &CertificateDer<'_>) -> Result<(), Error> {
         let got = identity::fingerprint(cert);
-        if !self.expected.is_empty() && got == self.expected {
+        if self.expected.contains(&got) {
             Ok(())
         } else {
             Err(Error::General(format!(
@@ -144,10 +149,14 @@ impl ClientCertVerifier for Pinned {
     }
 }
 
-/// Config for the side that listens (the machine receiving input).
-pub fn server_config(id: &Identity, peer_fingerprint: &str) -> anyhow::Result<Arc<ServerConfig>> {
+/// Config for the side that listens (a machine receiving input). Accepts any
+/// of the paired machines.
+pub fn server_config(
+    id: &Identity,
+    peer_fingerprints: &[String],
+) -> anyhow::Result<Arc<ServerConfig>> {
     let p = provider();
-    let verifier = Arc::new(Pinned::new(peer_fingerprint, p.clone()));
+    let verifier = Arc::new(Pinned::new(peer_fingerprints, p.clone()));
     let cfg = ServerConfig::builder_with_provider(p)
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_client_cert_verifier(verifier)
@@ -158,7 +167,7 @@ pub fn server_config(id: &Identity, peer_fingerprint: &str) -> anyhow::Result<Ar
 /// Config for the side that connects (the machine with the keyboard).
 pub fn client_config(id: &Identity, peer_fingerprint: &str) -> anyhow::Result<Arc<ClientConfig>> {
     let p = provider();
-    let verifier = Arc::new(Pinned::new(peer_fingerprint, p.clone()));
+    let verifier = Arc::new(Pinned::new(&[peer_fingerprint.to_string()], p.clone()));
     let cfg = ClientConfig::builder_with_provider(p)
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .dangerous()

@@ -7,8 +7,19 @@
 use eframe::egui::{self, text::LayoutJob, FontId, TextFormat};
 
 use super::App;
+use crate::i18n::tr;
 
 pub const HELP_MD: &str = include_str!("../../docs/HELP.md");
+pub const HELP_PT_MD: &str = include_str!("../../docs/HELP.pt.md");
+
+/// The guide in the interface language.
+fn guide() -> (&'static str, &'static str) {
+    if crate::i18n::is_portuguese() {
+        (HELP_PT_MD, "HELP.pt.md")
+    } else {
+        (HELP_MD, "HELP.md")
+    }
+}
 
 /// One `##` section of the guide.
 #[derive(Debug, Clone, PartialEq)]
@@ -152,24 +163,25 @@ fn render_line(ui: &mut egui::Ui, line: &str) {
 
 impl App {
     pub(super) fn help_ui(&mut self, ui: &mut egui::Ui) {
-        let (intro, sections) = parse(HELP_MD);
+        let (md, file) = guide();
+        let (intro, sections) = parse(md);
         ui.horizontal(|ui| {
-            ui.heading("How to use DeskBridge");
+            ui.heading(tr("How to use DeskBridge"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.hyperlink_to(
-                    "Open on GitHub",
-                    "https://github.com/thomastabs/deskbridge/blob/main/docs/HELP.md",
+                    tr("Open on GitHub"),
+                    format!("https://github.com/thomastabs/deskbridge/blob/main/docs/{file}"),
                 );
             });
         });
         ui.horizontal(|ui| {
-            ui.label("Search:");
+            ui.label(tr("Search:"));
             ui.add(
                 egui::TextEdit::singleline(&mut self.help_filter)
-                    .hint_text("e.g. firewall, monitor, update")
+                    .hint_text(tr("e.g. firewall, monitor, files"))
                     .desired_width(240.0),
             );
-            if !self.help_filter.is_empty() && ui.button("Clear").clicked() {
+            if !self.help_filter.is_empty() && ui.button(tr("Clear")).clicked() {
                 self.help_filter.clear();
             }
         });
@@ -213,13 +225,13 @@ impl App {
                 });
             }
             if shown == 0 {
-                ui.weak("Nothing in the guide matches that.");
+                ui.weak(tr("Nothing in the guide matches that."));
             }
             ui.add_space(8.0);
-            ui.weak(
+            ui.weak(tr(
                 "Still stuck? The Log tab shows what DeskBridge did and any errors. Issues: \
                  github.com/thomastabs/deskbridge/issues",
-            );
+            ));
         });
     }
 }
@@ -239,6 +251,16 @@ mod tests {
             sections.iter().all(|s| !s.lines.is_empty()),
             "no empty sections"
         );
+    }
+
+    #[test]
+    fn the_portuguese_guide_has_the_same_sections() {
+        let (_, en) = parse(HELP_MD);
+        let (intro, pt) = parse(HELP_PT_MD);
+        assert!(!intro.is_empty());
+        assert_eq!(en.len(), pt.len());
+        assert_eq!(pt[0].title, "Início rápido");
+        assert!(pt.iter().all(|s| !s.lines.is_empty()));
     }
 
     #[test]

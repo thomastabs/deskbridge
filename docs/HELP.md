@@ -1,78 +1,120 @@
 # DeskBridge help
 
-DeskBridge lets one keyboard, mouse and set of monitors work with two
-computers. Press a key and the keyboard, the mouse and the monitors' inputs all
-move to the other machine. This guide is also in the app (Help tab).
+DeskBridge lets one keyboard, mouse and set of monitors work with several
+computers. Press a key, or push the mouse off a screen edge, and the keyboard,
+the mouse and the monitors' inputs all move to another machine. This guide is
+also in the app (Help tab).
 
 ## Quick start
 
-1. Run DeskBridge on both computers. Press **Install** in the bar at the top so
+1. Run DeskBridge on every computer. Press **Install** in the bar at the top so
    it appears in the Start menu and Windows Search.
-2. On each computer, in every monitor's own on-screen menu, turn on **DDC/CI**.
-3. **Monitors** tab, on each computer: for every monitor, pick which input this
-   computer is plugged into and which input the other computer uses. Tick
-   **Switch with keyboard & mouse** on the monitors both computers share.
-4. **Link** tab: choose **Host** on the computer with the keyboard and mouse
-   plugged in, and **Client** on the other.
-5. **Machines** tab, on both: the other computer appears under **Found on your
-   network**. Check its fingerprint matches, press **Add**. Allow DeskBridge
-   through Windows Firewall when asked.
-6. Press **Scroll Lock** on the host to switch. Press it again to come back.
+2. In every monitor's own on-screen menu, turn on **DDC/CI**.
+3. **Settings** tab: on the computer with the keyboard and mouse plugged in,
+   choose **the PC with the keyboard and mouse**. On the others choose
+   **driven by another PC**.
+4. **Machines** tab, on every computer: the others appear under **Found on
+   your network**. Check the fingerprint matches, press **Add**. Allow
+   DeskBridge through Windows Firewall when asked.
+5. **Monitors** tab, on the PC with the keyboard: for every monitor, pick the
+   input this PC is on and the input each machine is on (**Not connected** for
+   machines that are not plugged into it).
+6. Press **Scroll Lock** to switch. Press it again to go to the next machine,
+   and back to this PC after the last one.
 
 ## Switching between computers
 
-- **Scroll Lock** on the host sends keyboard and mouse to the other computer,
-  and switches the ticked monitors to it. Press it again to come back.
-- The tray menu's **Switch machines** and the Link tab's button do the same.
-- **Screen edge** (optional, Link tab): push the cursor off the chosen edge to
-  switch, and off the opposite edge on the other computer to come back. It is
-  off by default, because with shared monitors edges are easy to hit by mistake.
-- **Clipboard**: copied text goes with you on every switch (can be turned off).
-- Scroll Lock always brings input back to the host, even if the other computer
-  or the connection stops responding.
-- If the connection drops, keyboard and mouse return to the host, and any key
-  held on the other computer is released.
+- **The hotkey** (Scroll Lock unless you change it in Settings) cycles: this PC,
+  then each connected machine, then back. It always works, even if a machine
+  stops responding.
+- **A shortcut per machine**: Machines tab, **Edit**, **Shortcut**, for example
+  Ctrl+Alt+1. Pressing it goes straight to that machine, and again comes back.
+- **Screen edges**: drag a machine to a side in the **Layout** box. Pushing the
+  mouse off that edge switches to it; on the machine, the opposite edge comes
+  back. Machines under **Hotkey only** have no edge.
+- **Buttons**: **Use keyboard and mouse here** on a machine, or **Switch
+  machines** in the tray menu.
+- **Clipboard**: copied text, and copied files up to the size limit in
+  Settings, go with you on every switch.
+- If a connection drops, keyboard and mouse come back to this PC, keys held on
+  the other machine are released, and the monitors are sent back.
 
 ## Monitors tab
 
 - Each detected monitor has a card. **Showing** is the input it displays now.
-- **This machine is on / Other machine is on**: the inputs each computer is
-  plugged into. Inputs marked "(not listed)" are not in the monitor's own list,
-  but some monitors accept them anyway.
-- **Switch with keyboard & mouse**: untick monitors that only one computer uses.
-  They stay put when you switch.
-- **Name** and **Move up / Move down**: label monitors and set their order. They
-  switch in this order.
-- **Switch to other machine / this machine** on a card tests one monitor. The
-  buttons at the top test all ticked monitors at once.
-- **Saved monitors not detected right now**: a monitor showing the other
-  computer disappears from Windows. **Forget** removes ones you no longer use.
+- **This machine is on** and **<machine> is on**: the inputs each computer is
+  plugged into. **Show** tests one. Inputs marked "(not listed)" are not in the
+  monitor's own list, but some monitors accept them anyway.
+- **Switch with keyboard & mouse**: untick monitors that should stay put.
+- **Name** and **Move up / Move down**: label monitors and set their order.
+- **Show this PC on all** / **Show <machine> on all**: switch only the monitors,
+  not the keyboard.
+- **Saved monitors not detected right now**: a monitor showing another computer
+  disappears from Windows. **Forget** removes ones you no longer use.
+- The PC with the keyboard keeps this table and tells whichever machine is on
+  screen which inputs to select (a monitor usually only obeys the computer it
+  is showing).
+
+## Windows staying in place
+
+When a monitor switches away, Windows thinks it was unplugged and moves its
+windows to the other screens. With **Put windows back where they were** on
+(Settings), DeskBridge remembers every window's position before the monitors
+leave and restores them when they come back. Windows that run as administrator
+are only restored when DeskBridge runs as administrator too.
+
+## Files
+
+- **Files** tab: **Send files...** or **Send a folder...**, or drop files on the
+  DeskBridge window. Pick the machine under **Send to**.
+- **Copy and switch**: copy files in Explorer, switch machines and paste. Files
+  up to the limit in Settings (512 MB by default) go automatically.
+- Received files are saved in **Downloads\DeskBridge**. **Open received files**
+  opens that folder. Files with the same name get "(2)", "(3)"...
+- Transfers show progress and can be cancelled. They travel over the same
+  encrypted link.
 
 ## Machines tab
 
 - **This PC**: name, role, address, version and fingerprint.
 - **Your machines**: green dot = connected, blue = online (DeskBridge running),
   grey = offline. A warning appears if its DeskBridge version differs.
-- **Use this machine** connects the link to it.
-- **Lock its screen** locks the connected computer, like Win+L.
-- **Wake** sends a Wake-on-LAN packet. Fill in the computer's MAC address under
-  **Edit**. It usually works only over Ethernet, with wake-on-LAN enabled.
-- **Found on your network**: other DeskBridge computers not saved yet.
+- **Edit**: address, port, MAC, fingerprint, **Connect whenever the link runs**,
+  the **Side** and the **Shortcut**.
+- **Lock its screen** locks it, like Win+L. **Wake** sends a Wake-on-LAN packet
+  (fill in the MAC; usually only over Ethernet).
+- **Layout**: drag machines around **This PC** to set which edge leads where.
 - **Add a machine by hand**: for computers discovery cannot see (another subnet).
 
-## Link tab
+## Settings tab
 
-- **Role**: Host (keyboard and mouse plugged in) or Client.
-- **Start / Stop**: the connection. With **Start the link when DeskBridge
-  opens**, it connects by itself once paired.
-- **Pairing**: this computer's fingerprint, and the other computer's. The
-  Machines tab fills this in for you.
-- **Start with Windows**: starts hidden in the tray when you sign in.
+- **Link**: the state of each connection, **Start**, **Stop** and **Restart**.
+- **This machine**: role, name and port, and the switch hotkey.
+- **When switching**: monitors, window positions, clipboard and the size limit
+  for copied files.
+- **Startup**: start the link when DeskBridge opens; start with Windows.
+- **Administrator mode**: see below.
+- **Language**: English or Portuguese, or the same as Windows.
+- **Bug reports**: **Open log folder** shows `deskbridge.log`.
+
+## Administrator windows, UAC and the lock screen
+
+- Windows does not let normal programs type into windows that run as
+  administrator (Task Manager, installers, admin terminals). **Restart as
+  administrator** (Settings) on the machine being driven fixes that.
+  **Start with Windows as administrator** does it at every sign-in without a
+  prompt.
+- UAC prompts, Ctrl+Alt+Del and the sign-in and lock screens are a separate,
+  secure desktop. No program running in your session can type there, even as
+  administrator. Reaching it needs a service running as SYSTEM, which
+  DeskBridge does not install: on a work laptop that is something IT would have
+  to approve. Use that computer's own keyboard there, or **Lock its screen**
+  and unlock with its keyboard or Windows Hello.
 
 ## Tray icon
 
-- The dot on the icon shows the state: grey = link off, yellow = waiting,
-  green = connected, blue = keyboard and mouse on the other computer.
+- The dot shows the state: grey = link off, yellow = waiting, green =
+  connected, blue = keyboard and mouse on another machine.
 - Left-click opens the window. Right-click for **Open**, **Switch machines**,
   **Install update** and **Quit**.
 - Closing the window only hides it. Use **Quit** in the tray menu to exit.
@@ -83,8 +125,8 @@ move to the other machine. This guide is also in the app (Help tab).
   hours. **Install and restart** updates in place. Downloads are checked
   against the release's SHA-256 checksum.
 - **Install updates automatically** never restarts while keyboard and mouse are
-  on the other computer.
-- Update both computers: computers on different versions may refuse to connect.
+  on another machine.
+- Update every computer: different versions may refuse to connect.
 - **Installation** puts DeskBridge in the Start menu, Windows Search and
   Settings > Apps. Uninstalling keeps your settings.
 
@@ -92,25 +134,27 @@ move to the other machine. This guide is also in the app (Help tab).
 
 - **No monitors listed**: turn on DDC/CI in the monitor's menu and press
   Refresh. Some docks and adapters block DDC.
-- **"Windows no longer sees this monitor"**: it is showing the other computer.
-  Switch it back from there (DeskBridge running) or with its own input button.
+- **"Windows no longer sees this monitor"**: it is showing another computer.
+  Switch from there (DeskBridge running) or with the monitor's own button.
 - **A monitor jumps straight back**: nothing with a signal is plugged into that
   input. Test with the other computer connected and awake.
-- **Host stuck on "Connecting"**: check the other computer is on, its address
-  is right and Windows Firewall allows DeskBridge (TCP 45454, UDP 45455).
+- **Stuck on "Connecting"**: check the other computer is on, its address is
+  right and Windows Firewall allows DeskBridge (TCP 45454, UDP 45455).
 - **"does not match the paired fingerprint"**: re-add the machine on both sides.
-- **Keys do nothing in some windows**: Windows blocks injected input into
-  administrator windows, UAC prompts and the lock screen. Use that computer's
-  own keyboard there.
-- **SmartScreen warning**: the app is not code-signed yet. Choose "More info",
+- **Hotkey does nothing**: another app may use the same keys. Pick another
+  combination in Settings.
+- **SmartScreen warning**: the app is not code-signed. Choose "More info",
   then "Run anyway", if you trust the build.
 - **Work computers**: ask IT before installing. Tools that capture and inject
   input can be flagged by security software.
+- **Reporting a bug**: Log tab, **Open log folder**, attach `deskbridge.log`.
 
 ## Security
 
-- The link is encrypted (TLS 1.3) and each computer only accepts the one
-  computer you paired with, identified by its fingerprint.
+- Links are encrypted (TLS 1.3) and each computer only accepts the computers
+  you added, identified by their fingerprints.
 - Network discovery only shares name, version, role and fingerprint, and is
   never trusted on its own. Turn it off on networks you do not trust.
-- Settings and the computer's identity are in `%APPDATA%\DeskBridge`.
+- Received files only ever go into Downloads\DeskBridge; names that try to
+  reach other folders are cleaned.
+- Settings, the identity and the log are in `%APPDATA%\DeskBridge`.

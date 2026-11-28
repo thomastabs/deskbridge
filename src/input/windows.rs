@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU8, Ordering::SeqCst};
 use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 
@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
     MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
-    MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, VK_SCROLL,
+    MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetCursorPos, GetMessageW, GetSystemMetrics, PostThreadMessageW, SetCursorPos,
@@ -31,7 +31,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::geometry::{self, Rect};
-use super::{CaptureEvent, CaptureSink};
+use super::{match_hotkey, mods, CaptureConfig, CaptureEvent, CaptureSink};
 use crate::protocol::{Edge, Message, MouseButton};
 
 pub fn virtual_screen() -> Rect {
@@ -78,8 +78,13 @@ struct Shared {
     saved_x: AtomicI32,
     saved_y: AtomicI32,
     at_edge: AtomicBool,
-    hotkey_down: AtomicBool,
-    edge: Edge,
+    /// The cursor is parked in the middle of the desktop (input is remote).
+    parked: AtomicBool,
+    /// Virtual key of a hotkey currently held (0 = none), to ignore repeats.
+    hotkey_down: AtomicU32,
+    /// Held modifiers, from the hook's own key events (`mods` bits).
+    held: AtomicU8,
+    config: CaptureConfig,
     sink: CaptureSink,
 }
 
@@ -97,7 +102,7 @@ pub struct Capture {
 }
 
 impl Capture {
-    pub fn start(edge: Edge, sink: CaptureSink) -> anyhow::Result<Capture> {
+    pub fn start(config: CaptureConfig, sink: CaptureSink) -> anyhow::Result<Capture> {
         {
             let mut slot = SHARED
                 .write()
@@ -112,8 +117,10 @@ impl Capture {
                 saved_x: AtomicI32::new(0),
                 saved_y: AtomicI32::new(0),
                 at_edge: AtomicBool::new(false),
-                hotkey_down: AtomicBool::new(false),
-                edge,
+                parked: AtomicBool::new(false),
+                hotkey_down: AtomicU32::new(0),
+                held: AtomicU8::new(0),
+                config,
                 sink,
             }));
         }
@@ -157,10 +164,11 @@ impl Capture {
     /// desktop so relative movement never gets stuck at a screen border.
     pub fn set_forwarding(&self, on: bool) {
         let Some(s) = shared() else { return };
-        if on {
-            if s.forwarding.load(SeqCst) {
-                return;
-            }
+        if !on {
+            s.forwarding.store(false, SeqCst);
+            return;
+        }
+        if !s.parked.swap(true, SeqCst) {
             let (x, y) = cursor_pos();
             s.saved_x.store(x, SeqCst);
             s.saved_y.store(y, SeqCst);
@@ -168,16 +176,25 @@ impl Capture {
             warp_cursor(cx, cy);
             s.anchor_x.store(cx, SeqCst);
             s.anchor_y.store(cy, SeqCst);
-            s.forwarding.store(true, SeqCst);
-        } else {
-            s.forwarding.store(false, SeqCst);
         }
+        // Modifiers held right now (e.g. Ctrl+Alt of a hotkey) would stay
+        // "down" here, because their key-ups will go to the other machine.
+        release_local_modifiers(s.held.load(SeqCst));
+        s.forwarding.store(true, SeqCst);
     }
 
     /// Put the cursor back where it was before entering remote mode.
     pub fn restore_cursor(&self) {
         if let Some(s) = shared() {
+            s.parked.store(false, SeqCst);
             warp_cursor(s.saved_x.load(SeqCst), s.saved_y.load(SeqCst));
+        }
+    }
+
+    /// Marks the cursor as no longer parked, after the caller placed it.
+    pub fn unpark(&self) {
+        if let Some(s) = shared() {
+            s.parked.store(false, SeqCst);
         }
     }
 }
@@ -196,25 +213,69 @@ impl Drop for Capture {
     }
 }
 
+/// Sends key-ups for the given modifier bits (injected, so the hook ignores them).
+fn release_local_modifiers(held: u8) {
+    let mut inputs = Vec::new();
+    for (bit, vks) in [
+        (mods::CTRL, [0xA2u16, 0xA3]),
+        (mods::ALT, [0xA4, 0xA5]),
+        (mods::SHIFT, [0xA0, 0xA1]),
+        (mods::WIN, [0x5B, 0x5C]),
+    ] {
+        if held & bit != 0 {
+            for vk in vks {
+                inputs.push(INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: vk,
+                            wScan: 0,
+                            dwFlags: KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                });
+            }
+        }
+    }
+    if !inputs.is_empty() {
+        send(&inputs);
+    }
+}
+
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
         if kb.flags & LLKHF_INJECTED == 0 {
             if let Some(s) = shared() {
                 let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-                if kb.vkCode == VK_SCROLL as u32 {
-                    // Act once per press (ignore auto-repeat) and never pass it on.
+                let bit = mods::bit(kb.vkCode);
+                if bit != 0 {
                     if down {
-                        if !s.hotkey_down.swap(true, SeqCst) {
-                            // Fail-safe: input comes back to this machine at once,
-                            // even if the controller is busy or the link is down.
-                            s.forwarding.store(false, SeqCst);
-                            (s.sink)(CaptureEvent::ToggleRequested);
-                        }
+                        s.held.fetch_or(bit, SeqCst);
                     } else {
-                        s.hotkey_down.store(false, SeqCst);
+                        s.held.fetch_and(!bit, SeqCst);
+                    }
+                }
+                // A hotkey's main key: act once per press, never pass it on.
+                if s.hotkey_down.load(SeqCst) == kb.vkCode {
+                    if !down {
+                        s.hotkey_down.store(0, SeqCst);
                     }
                     return 1;
+                }
+                if down {
+                    if let Some(action) =
+                        match_hotkey(&s.config.hotkeys, kb.vkCode, s.held.load(SeqCst))
+                    {
+                        s.hotkey_down.store(kb.vkCode, SeqCst);
+                        // Fail-safe: input comes back to this machine at once,
+                        // even if the controller is busy or the link is down.
+                        s.forwarding.store(false, SeqCst);
+                        (s.sink)(CaptureEvent::Hotkey(action));
+                        return 1;
+                    }
                 }
                 if s.forwarding.load(SeqCst) {
                     (s.sink)(CaptureEvent::Input(Message::KeyEvent {
@@ -279,11 +340,15 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                     }
                     return 1;
                 }
-                if msg == WM_MOUSEMOVE && s.edge != Edge::None {
-                    match geometry::edge_hit(&virtual_screen(), s.edge, ms.pt.x, ms.pt.y) {
-                        Some(pos) => {
+                if msg == WM_MOUSEMOVE && !s.config.edges.is_empty() {
+                    let r = virtual_screen();
+                    let hit = s.config.edges.iter().find_map(|e| {
+                        geometry::edge_hit(&r, *e, ms.pt.x, ms.pt.y).map(|pos| (*e, pos))
+                    });
+                    match hit {
+                        Some((edge, pos)) => {
                             if !s.at_edge.swap(true, SeqCst) {
-                                (s.sink)(CaptureEvent::EdgeHit { pos });
+                                (s.sink)(CaptureEvent::EdgeHit { edge, pos });
                             }
                         }
                         None => s.at_edge.store(false, SeqCst),
