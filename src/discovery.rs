@@ -90,6 +90,14 @@ impl Discovery {
             .name("deskbridge-discovery".into())
             .spawn(move || {
                 let target = SocketAddr::from((Ipv4Addr::BROADCAST, DISCOVERY_PORT));
+                // With a VPN or several network adapters, the general
+                // broadcast can leave on the wrong one: also send to this
+                // network's own broadcast address.
+                let subnet = local_ip()
+                    .and_then(directed_broadcast)
+                    .map(|ip| SocketAddr::from((ip, DISCOVERY_PORT)));
+                // Last time each machine got a direct answer.
+                let mut answered: std::collections::HashMap<String, Instant> = Default::default();
                 let mut next = Instant::now();
                 let mut buf = [0u8; 2048];
                 while !stop2.load(Ordering::SeqCst) {
@@ -98,6 +106,9 @@ impl Discovery {
                         if let Some(b) = &own {
                             if let Ok(bytes) = serde_json::to_vec(b) {
                                 let _ = socket.send_to(&bytes, target);
+                                if let Some(s) = subnet {
+                                    let _ = socket.send_to(&bytes, s);
+                                }
                             }
                         }
                         next = Instant::now() + ANNOUNCE_EVERY;
@@ -105,6 +116,20 @@ impl Discovery {
                     if let Ok((n, from)) = socket.recv_from(&mut buf) {
                         let own_fp = own.map(|b| b.fingerprint).unwrap_or_default();
                         if let Some(beacon) = parse(&buf[..n], &own_fp) {
+                            // Answer directly, so a machine whose broadcasts
+                            // do not arrive here still learns about us.
+                            let due = answered
+                                .get(&beacon.fingerprint)
+                                .is_none_or(|t| t.elapsed() >= ANNOUNCE_EVERY);
+                            if due {
+                                if let Some(b) = shared2.lock().ok().map(|b| b.clone()) {
+                                    if let Ok(bytes) = serde_json::to_vec(&b) {
+                                        let to = SocketAddr::new(from.ip(), DISCOVERY_PORT);
+                                        let _ = socket.send_to(&bytes, to);
+                                    }
+                                }
+                                answered.insert(beacon.fingerprint.clone(), Instant::now());
+                            }
                             on_seen(Seen {
                                 beacon,
                                 ip: from.ip(),
@@ -134,6 +159,18 @@ impl Drop for Discovery {
     }
 }
 
+/// The broadcast address of a home-style network (/24) for `ip`, e.g.
+/// 192.168.1.103 -> 192.168.1.255. Only for private IPv4 addresses.
+pub fn directed_broadcast(ip: IpAddr) -> Option<Ipv4Addr> {
+    match ip {
+        IpAddr::V4(v4) if v4.is_private() => {
+            let [a, b, c, _] = v4.octets();
+            Some(Ipv4Addr::new(a, b, c, 255))
+        }
+        _ => None,
+    }
+}
+
 /// This machine's LAN address: the one the OS would use to reach the
 /// internet. No packet is sent.
 pub fn local_ip() -> Option<IpAddr> {
@@ -154,6 +191,21 @@ mod tests {
         assert_eq!(parse(&bytes, "AA:BB"), None, "own beacon");
         assert_eq!(parse(b"{\"app\":\"other\"}", "CC:DD"), None);
         assert_eq!(parse(b"garbage", "CC:DD"), None);
+    }
+
+    #[test]
+    fn directed_broadcast_for_home_networks() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(
+            directed_broadcast(ip("192.168.1.103")),
+            Some(Ipv4Addr::new(192, 168, 1, 255))
+        );
+        assert_eq!(
+            directed_broadcast(ip("10.0.5.7")),
+            Some(Ipv4Addr::new(10, 0, 5, 255))
+        );
+        assert_eq!(directed_broadcast(ip("8.8.8.8")), None);
+        assert_eq!(directed_broadcast(ip("::1")), None);
     }
 
     #[test]
