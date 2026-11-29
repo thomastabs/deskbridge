@@ -94,7 +94,16 @@ fn main() -> eframe::Result<()> {
     // Where the window was last time (if it still fits on a screen).
     let mut viewport = egui::ViewportBuilder::default().with_inner_size([760.0, 560.0]);
     if let Some([x, y, w, h]) = saved.window {
-        if w >= 400.0 && h >= 300.0 && x > -10_000.0 && y > -10_000.0 {
+        // A monitor showing another computer is gone from Windows: only put
+        // the window back if its title bar is on a screen that is here now.
+        let screen = input::virtual_screen();
+        let on_screen = |px: f32, py: f32| {
+            px >= screen.x as f32
+                && py >= screen.y as f32
+                && px < (screen.x + screen.w) as f32
+                && py < (screen.y + screen.h) as f32
+        };
+        if w >= 400.0 && h >= 300.0 && on_screen(x + 60.0, y + 15.0) {
             viewport = viewport.with_position([x, y]).with_inner_size([w, h]);
         }
     }
