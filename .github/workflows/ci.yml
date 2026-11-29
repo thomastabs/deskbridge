@@ -57,6 +57,8 @@ jobs:
           & .\scripts\test\New-TestFiles.ps1 -Path $tf
           & .\scripts\test\Compare-Received.ps1 -Path $tf
           if ($LASTEXITCODE) { throw 'Compare-Received failed on identical files' }
+          $uni = "{0}n{1}c{2}d{3} name.txt" -f [char]0x00FC, [char]0x00EF, [char]0x00F6, [char]0x00E9
+          if (-not (Test-Path -LiteralPath (Join-Path $tf $uni))) { throw 'the unicode test file has the wrong name' }
           Set-Content -Path (Join-Path $tf 'small.txt') -Value 'changed'
           & .\scripts\test\Compare-Received.ps1 -Path $tf
           if (-not $LASTEXITCODE) { throw 'Compare-Received did not notice a changed file' }

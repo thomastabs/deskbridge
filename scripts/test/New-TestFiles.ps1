@@ -14,7 +14,9 @@ New-Item -ItemType Directory -Force -Path $nested | Out-Null
 Set-Content -Path (Join-Path $Path 'small.txt') -Value "DeskBridge test $(Get-Date -Format o)" -Encoding UTF8
 Set-Content -Path (Join-Path $Path 'nested\a.txt') -Value 'nested file a' -Encoding UTF8
 Set-Content -Path (Join-Path $nested 'b.txt') -Value 'nested file b' -Encoding UTF8
-Set-Content -Path (Join-Path $Path 'ünïcödé name.txt') -Value 'unicode name' -Encoding UTF8
+# Built from character codes: Windows PowerShell 5.1 reads scripts as ANSI.
+$unicode = "{0}n{1}c{2}d{3} name.txt" -f [char]0x00FC, [char]0x00EF, [char]0x00F6, [char]0x00E9
+Set-Content -Path (Join-Path $Path $unicode) -Value 'unicode name' -Encoding UTF8
 
 # A small PNG (1x1), for the drop test.
 $png = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
