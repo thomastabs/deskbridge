@@ -131,6 +131,9 @@ impl App {
         self.this_pc_ui(ui);
         ui.separator();
         self.saved_machines_ui(ui);
+        if self.cfg.role == Role::Host {
+            self.stats_ui(ui);
+        }
         if !self.history.is_empty() {
             ui.collapsing(tr("Recent switches"), |ui| {
                 for h in self.history.iter().rev().take(10) {
@@ -197,7 +200,7 @@ impl App {
         }
     }
 
-    fn saved_machines_ui(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn saved_machines_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading(tr("Your machines"));
         if self.cfg.machines.is_empty() {
             ui.weak(tr(
@@ -210,6 +213,7 @@ impl App {
         let mut save = false;
         let mut relink = false;
         let mut send_to = None;
+        let mut preview = None;
 
         for i in 0..self.cfg.machines.len() {
             let presence = self.presence(i);
@@ -291,6 +295,14 @@ impl App {
                                 self.core(CoreCmd::ShowScreens(Some(fp.clone())));
                             }
                         }
+                        if connected
+                            && ui
+                                .button(tr("Preview"))
+                                .on_hover_text(tr("See its screen in a small window"))
+                                .clicked()
+                        {
+                            preview = Some(fp.clone());
+                        }
                         if connected && ui.button(tr("Send files...")).clicked() {
                             send_to = Some(fp.clone());
                         }
@@ -363,6 +375,14 @@ impl App {
                                         }
                                     });
                                 ui.end_row();
+                                ui.label(tr("Mouse speed"));
+                                save |= ui
+                                    .add(
+                                        egui::Slider::new(&mut m.mouse_speed, 50..=200)
+                                            .suffix(" %"),
+                                    )
+                                    .drag_stopped();
+                                ui.end_row();
                                 ui.label(tr("Shortcut"));
                                 ui.horizontal(|ui| {
                                     let mut on = m.hotkey.is_some();
@@ -387,6 +407,9 @@ impl App {
             });
         }
 
+        if let Some(fp) = preview {
+            self.open_preview(fp);
+        }
         if let Some(fp) = send_to {
             self.file_target = Some(fp);
             self.tab = super::Tab::Files;
@@ -402,7 +425,7 @@ impl App {
         }
     }
 
-    fn discovered_ui(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn discovered_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading(tr("Found on your network"));
         if !self.cfg.discovery {
             ui.weak(tr(
@@ -468,7 +491,7 @@ impl App {
         }
     }
 
-    fn add_machine_ui(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn add_machine_ui(&mut self, ui: &mut egui::Ui) {
         let mut added = false;
         ui.collapsing(tr("Add a machine by hand"), |ui| {
             let m = &mut self.new_machine;

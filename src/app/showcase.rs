@@ -46,6 +46,8 @@ impl Showcase {
                 ("files", Tab::Files),
                 ("settings", Tab::Settings),
                 ("help", Tab::Help),
+                ("setup", Tab::Machines),
+                ("health", Tab::Settings),
                 // The same tab in Portuguese.
                 ("machines-pt", Tab::Machines),
             ],
@@ -189,7 +191,31 @@ impl App {
                 path: None,
             },
         ];
-        self.file_target = Some(laptop);
+        self.file_target = Some(laptop.clone());
+        if let Some(core) = &self.core {
+            if let Ok(mut h) = core.clips.lock() {
+                h.push("git push origin main", "DESKTOP-PC", "09:41");
+                h.push(
+                    "https://teams.microsoft.com/l/meetup-join/...",
+                    "LAPTOP",
+                    "10:02",
+                );
+                h.push(
+                    "Ticket OPS-1432: monitor input switching",
+                    "LAPTOP",
+                    "11:15",
+                );
+            }
+            if let Ok(mut st) = core.stats.lock() {
+                let today = chrono::Local::now()
+                    .date_naive()
+                    .format("%Y-%m-%d")
+                    .to_string();
+                let day = st.days.entry(today).or_default();
+                day.insert(crate::stats::HERE.into(), 2 * 3600 + 25 * 60);
+                day.insert(laptop.clone(), 5 * 3600 + 10 * 60);
+            }
+        }
         self.log = [
             "Found 2 monitor(s)",
             "keyboard and mouse capture ready (Scroll Lock cycles, Ctrl+Alt+1 = LAPTOP)",
@@ -208,7 +234,7 @@ impl App {
     /// Steps through the tabs, saving a screenshot of each. Returns true
     /// while it is running.
     pub(super) fn run_showcase(&mut self, ctx: &egui::Context) -> bool {
-        let Some(sc) = &mut self.showcase else {
+        let Some(sc) = &self.showcase else {
             return false;
         };
         let Some((name, tab)) = sc.shots.get(sc.step).cloned() else {
@@ -216,6 +242,13 @@ impl App {
             std::process::exit(0);
         };
         self.tab = tab;
+        self.wizard = (name == "setup").then_some(1);
+        if name == "health" && self.health.is_none() {
+            self.run_health();
+        }
+        let Some(sc) = &mut self.showcase else {
+            return false;
+        };
         crate::i18n::set_language(if name.ends_with("-pt") {
             crate::config::Language::Portuguese
         } else {

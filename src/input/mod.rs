@@ -91,11 +91,51 @@ pub fn match_hotkey(hotkeys: &[(Hotkey, HotkeyAction)], vk: u32, held: u8) -> Op
         .map(|(_, a)| a.clone())
 }
 
+/// Scales forwarded mouse movement by a percentage, carrying the remainder
+/// so slow movements are not lost.
+#[derive(Debug, Default)]
+pub struct MouseScaler {
+    rest_x: f32,
+    rest_y: f32,
+}
+
+impl MouseScaler {
+    pub fn scale(&mut self, dx: i32, dy: i32, percent: u16) -> (i32, i32) {
+        if percent == 100 {
+            return (dx, dy);
+        }
+        let f = percent as f32 / 100.0;
+        let x = dx as f32 * f + self.rest_x;
+        let y = dy as f32 * f + self.rest_y;
+        let (ox, oy) = (x.trunc(), y.trunc());
+        self.rest_x = x - ox;
+        self.rest_y = y - oy;
+        (ox as i32, oy as i32)
+    }
+}
+
 pub type CaptureSink = Box<dyn Fn(CaptureEvent) + Send + Sync>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mouse_scaling_keeps_small_movements() {
+        let mut s = MouseScaler::default();
+        assert_eq!(s.scale(10, -4, 100), (10, -4));
+        assert_eq!(s.scale(10, 10, 200), (20, 20));
+        // At 50 %, single-pixel moves add up instead of vanishing.
+        let total: i32 = (0..10).map(|_| s.scale(1, 0, 50).0).sum();
+        assert_eq!(total, 5);
+        let (mut x, mut y) = (0, 0);
+        for _ in 0..3 {
+            let (a, b) = s.scale(-1, 1, 150);
+            x += a;
+            y += b;
+        }
+        assert_eq!((x, y), (-4, 4));
+    }
 
     #[test]
     fn hotkeys_match_exact_modifiers_only() {

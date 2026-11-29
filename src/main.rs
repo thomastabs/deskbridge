@@ -5,12 +5,15 @@
 )]
 
 mod app;
+mod audio;
+mod cliphistory;
 mod config;
 mod core;
 mod desktop;
 mod discovery;
 mod elevate;
 mod files;
+mod health;
 mod i18n;
 mod identity;
 mod input;
@@ -20,6 +23,8 @@ mod logfile;
 mod monitor;
 mod osd;
 mod protocol;
+mod remote;
+mod stats;
 mod tls;
 mod tray;
 mod updater;
@@ -35,6 +40,24 @@ fn main() -> eframe::Result<()> {
         let _ = install::uninstall();
         return Ok(());
     }
+    // `--health-report <file>`: write a JSON report for the test scripts
+    // and exit, without opening the window (works while the app runs).
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(i) = args.iter().position(|a| a == "--health-report") {
+            let cfg = config::Config::load();
+            let identity_ok = identity::load_or_create(&identity::data_dir()).is_ok();
+            let report = health::report(&cfg, identity_ok);
+            let json = serde_json::to_string_pretty(&report).unwrap_or_default();
+            match args.get(i + 1) {
+                Some(path) => {
+                    let _ = std::fs::write(path, json);
+                }
+                None => println!("{json}"),
+            }
+            return Ok(());
+        }
+    }
     // Explorer's "Send to": `--send <fingerprint> <files...>`. Queue it for the
     // running copy (or for this one, if none is running).
     let args: Vec<String> = std::env::args().collect();
@@ -48,7 +71,9 @@ fn main() -> eframe::Result<()> {
             let _ = files::queue(&files::outbox(), &q);
         }
     }
-    let background = sending.is_some() || args.iter().any(|a| a == "--background");
+    let saved = config::Config::load();
+    let background =
+        sending.is_some() || saved.start_minimised || args.iter().any(|a| a == "--background");
     // After an update or a restart as administrator, the previous copy is
     // still exiting: wait for it.
     let after_update = std::env::args().any(|a| a == "--after-update" || a == "--restarted");
@@ -66,10 +91,25 @@ fn main() -> eframe::Result<()> {
         width: 64,
         height: 64,
     };
+    // Where the window was last time (if it still fits on a screen).
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([760.0, 560.0]);
+    if let Some([x, y, w, h]) = saved.window {
+        // A monitor showing another computer is gone from Windows: only put
+        // the window back if its title bar is on a screen that is here now.
+        let screen = input::virtual_screen();
+        let on_screen = |px: f32, py: f32| {
+            px >= screen.x as f32
+                && py >= screen.y as f32
+                && px < (screen.x + screen.w) as f32
+                && py < (screen.y + screen.h) as f32
+        };
+        if w >= 400.0 && h >= 300.0 && on_screen(x + 60.0, y + 15.0) {
+            viewport = viewport.with_position([x, y]).with_inner_size([w, h]);
+        }
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([760.0, 560.0])
-            .with_min_inner_size([560.0, 400.0])
+        viewport: viewport
+            .with_min_inner_size([300.0, 90.0])
             .with_visible(!background)
             .with_icon(icon),
         ..Default::default()

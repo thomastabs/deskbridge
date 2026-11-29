@@ -81,6 +81,17 @@ mod imp {
         run_as_admin(&exe.to_string_lossy(), "--restarted", SW_SHOWNORMAL)
     }
 
+    /// Allows DeskBridge through Windows Firewall on private networks (one
+    /// administrator prompt).
+    pub fn add_firewall_rule() -> anyhow::Result<()> {
+        let exe = std::env::current_exe()?;
+        let params = format!(
+            "advfirewall firewall add rule name=\"DeskBridge\" dir=in action=allow program=\"{}\" enable=yes profile=private,domain",
+            exe.display()
+        );
+        run_as_admin("netsh.exe", &params, SW_HIDE)
+    }
+
     pub fn autostart_enabled() -> bool {
         Command::new("schtasks")
             .args(["/Query", "/TN", TASK])
@@ -118,9 +129,13 @@ mod imp {
         false
     }
 
+    pub fn add_firewall_rule() -> anyhow::Result<()> {
+        anyhow::bail!("only available on Windows")
+    }
+
     pub fn set_autostart(_enabled: bool) -> anyhow::Result<()> {
         anyhow::bail!("only available on Windows")
     }
 }
 
-pub use imp::{autostart_enabled, is_elevated, restart_elevated, set_autostart};
+pub use imp::{add_firewall_rule, autostart_enabled, is_elevated, restart_elevated, set_autostart};

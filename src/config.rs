@@ -187,6 +187,8 @@ pub struct Machine {
     pub edge: Edge,
     /// Host only: a shortcut that switches straight to this machine.
     pub hotkey: Option<Hotkey>,
+    /// Mouse speed on this machine, in percent (PC side).
+    pub mouse_speed: u16,
 }
 
 impl Default for Machine {
@@ -200,6 +202,7 @@ impl Default for Machine {
             connect: true,
             edge: Edge::None,
             hotkey: None,
+            mouse_speed: 100,
         }
     }
 }
@@ -275,6 +278,25 @@ pub struct Config {
     pub scenes: Vec<Scene>,
     /// The scene in use; empty = each monitor's own checkbox.
     pub active_scene: String,
+    /// The setup wizard was finished or skipped.
+    pub setup_done: bool,
+    /// Dim the monitors that stay on this PC while on another machine.
+    pub dim_left: bool,
+    /// Brightness for dimmed monitors, in percent of their maximum.
+    pub dim_percent: u16,
+    /// Mute this machine's sound while the keyboard is elsewhere.
+    pub mute_when_away: bool,
+    /// Start hidden in the tray.
+    pub start_minimised: bool,
+    /// Phone remote: serve the remote page on the network.
+    pub remote_enabled: bool,
+    pub remote_port: u16,
+    /// Secret part of the remote's address.
+    pub remote_key: String,
+    /// Main window position and size: x, y, width, height.
+    pub window: Option<[f32; 4]>,
+    /// Mini window position: x, y.
+    pub mini_window: Option<[f32; 2]>,
 }
 
 /// Which monitors switch with the keyboard, e.g. "Both screens" or "AOC only".
@@ -319,6 +341,16 @@ impl Default for Config {
             repair_switches: true,
             scenes: Vec::new(),
             active_scene: String::new(),
+            setup_done: false,
+            dim_left: false,
+            dim_percent: 20,
+            mute_when_away: false,
+            start_minimised: false,
+            remote_enabled: false,
+            remote_port: 45456,
+            remote_key: String::new(),
+            window: None,
+            mini_window: None,
         }
     }
 }
@@ -466,6 +498,10 @@ impl Config {
                 }
             }
             self.migrated_v5 = true;
+        }
+        if !self.setup_done && (!self.machines.is_empty() || !self.profiles.is_empty()) {
+            // Set up before the wizard existed.
+            self.setup_done = true;
         }
         if !self.migrated_v6 {
             // Until 0.6 a machine without its own input used the old "other

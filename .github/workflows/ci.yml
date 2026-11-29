@@ -32,3 +32,44 @@ jobs:
         with:
           name: deskbridge-windows
           path: target/release/deskbridge.exe
+
+      - name: Test scripts (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Every script parses.
+          foreach ($f in Get-ChildItem scripts\test\*.ps1) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { $errors | ForEach-Object { Write-Error "$($f.Name): $_" } }
+          }
+          # The runner reads the test plan.
+          . .\scripts\test\Common.ps1
+          $cases = @(Get-TestPlan)
+          Write-Host "$($cases.Count) test cases"
+          if ($cases.Count -lt 50) { throw "only $($cases.Count) test cases parsed" }
+          $dupes = $cases | Group-Object Id | Where-Object Count -gt 1
+          if ($dupes) { throw "duplicate ids: $($dupes.Name -join ', ')" }
+          $bad = $cases | Where-Object { @('PC', 'Laptop', 'Both') -notcontains $_.Machine }
+          if ($bad) { throw "bad machine column: $($bad.Id -join ', ')" }
+          # Test files are made, then verified as if received.
+          $tf = Join-Path $env:RUNNER_TEMP 'DeskBridge test files'
+          & .\scripts\test\New-TestFiles.ps1 -Path $tf
+          & .\scripts\test\Compare-Received.ps1 -Path $tf
+          if ($LASTEXITCODE) { throw 'Compare-Received failed on identical files' }
+          $uni = "{0}n{1}c{2}d{3} name.txt" -f [char]0x00FC, [char]0x00EF, [char]0x00F6, [char]0x00E9
+          if (-not (Test-Path -LiteralPath (Join-Path $tf $uni))) { throw 'the unicode test file has the wrong name' }
+          Set-Content -Path (Join-Path $tf 'small.txt') -Value 'changed'
+          & .\scripts\test\Compare-Received.ps1 -Path $tf
+          if (-not $LASTEXITCODE) { throw 'Compare-Received did not notice a changed file' }
+          $global:LASTEXITCODE = 0
+          # The health report from the real build.
+          $exe = (Resolve-Path target\release\deskbridge.exe).Path
+          $r = Get-HealthReport -Exe $exe
+          if (-not $r -or -not $r.app_version) { throw 'no health report' }
+          Write-Host "health report from $($r.app_version): $(@($r.findings).Count) findings"
+          # Preflight and diagnostics run to the end on an unconfigured machine.
+          & .\scripts\test\Preflight.ps1
+          $global:LASTEXITCODE = 0
+          $zip = & .\scripts\test\Collect-Diagnostics.ps1 -OutDir $env:RUNNER_TEMP
+          if (-not (Test-Path $zip)) { throw 'no diagnostics zip' }
