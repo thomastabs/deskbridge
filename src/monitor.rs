@@ -157,6 +157,7 @@ pub fn caps_inputs(caps: &str) -> Vec<u16> {
 /// its saved profile attached.
 fn enumerate(ev: &dyn Fn(Event), previous: &[String]) -> Vec<Known> {
     let mut known: Vec<Known> = Vec::new();
+    let mut silent = 0;
     for (index, mut d) in Display::enumerate().into_iter().enumerate() {
         // The Windows backend only knows "Generic PnP Monitor", so read the
         // capabilities string for the real model name.
@@ -165,6 +166,12 @@ fn enumerate(ev: &dyn Fn(Event), previous: &[String]) -> Vec<Known> {
             .capabilities_string()
             .ok()
             .map(|b| String::from_utf8_lossy(&b).into_owned());
+        // A screen that answers nothing at all cannot be switched: a
+        // laptop's own screen never speaks DDC/CI. Leave it out.
+        if caps.is_none() && d.handle.get_vcp_feature(INPUT_SOURCE).is_err() {
+            silent += 1;
+            continue;
+        }
         let model = d
             .info
             .model_name
@@ -185,9 +192,11 @@ fn enumerate(ev: &dyn Fn(Event), previous: &[String]) -> Vec<Known> {
             n += 1;
         }
         if caps.is_none() {
-            ev(Event::Info(format!(
-                "{key}: no capabilities string (DDC/CI may be off)"
-            )));
+            say_once(
+                ev,
+                &format!("caps:{key}"),
+                format!("{key}: no capabilities string, but it answers DDC/CI"),
+            );
         }
         known.push(Known {
             display: d,
@@ -196,7 +205,29 @@ fn enumerate(ev: &dyn Fn(Event), previous: &[String]) -> Vec<Known> {
             caps,
         });
     }
+    if silent > 0 {
+        say_once(
+            ev,
+            "silent",
+            format!(
+                "{silent} screen(s) do not answer DDC/CI and are not listed (a laptop's \
+                 own screen never does; for an external monitor, turn on DDC/CI in its menu)"
+            ),
+        );
+    }
     known
+}
+
+/// Logs a message only the first time (enumeration runs on every refresh).
+fn say_once(ev: &dyn Fn(Event), id: &str, text: String) {
+    use std::sync::{Mutex, OnceLock};
+    static SAID: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    let said = SAID.get_or_init(Default::default);
+    let Ok(mut m) = said.lock() else { return };
+    if m.get(id) != Some(&text) {
+        m.insert(id.to_string(), text.clone());
+        ev(Event::Info(text));
+    }
 }
 
 /// Finds the monitors and reads their state, once (for `--health-report`).
