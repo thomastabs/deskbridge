@@ -4,10 +4,17 @@
 use std::path::{Path, PathBuf};
 
 /// RGBA pixels, top row first.
+#[derive(Clone)]
 pub struct Image {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Image({}x{})", self.width, self.height)
+    }
 }
 
 /// Saves `img` as a PNG.
@@ -18,6 +25,70 @@ pub fn save_png(img: &Image, path: &Path) -> anyhow::Result<()> {
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header()?.write_image_data(&img.rgba)?;
     Ok(())
+}
+
+/// PNG bytes of `img`.
+pub fn png_bytes(img: &Image) -> anyhow::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, img.width, img.height);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()?.write_image_data(&img.rgba)?;
+    }
+    Ok(out)
+}
+
+pub fn decode_png(bytes: &[u8]) -> anyhow::Result<Image> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
+    let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
+    let info = reader.next_frame(&mut buf)?;
+    anyhow::ensure!(info.color_type == png::ColorType::Rgba, "not an RGBA image");
+    buf.truncate(info.buffer_size());
+    Ok(Image {
+        width: info.width,
+        height: info.height,
+        rgba: buf,
+    })
+}
+
+/// A smaller copy at most `max_w` wide (each pixel averages a block).
+pub fn thumbnail(img: &Image, max_w: u32) -> Image {
+    if img.width <= max_w || img.width == 0 {
+        return Image {
+            width: img.width,
+            height: img.height,
+            rgba: img.rgba.clone(),
+        };
+    }
+    let step = img.width.div_ceil(max_w);
+    let (w, h) = (img.width / step, img.height / step);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0u32; 4];
+            for dy in 0..step {
+                for dx in 0..step {
+                    let i = (((y * step + dy) * img.width + x * step + dx) * 4) as usize;
+                    for (acc, v) in sum.iter_mut().zip(&img.rgba[i..i + 4]) {
+                        *acc += *v as u32;
+                    }
+                }
+            }
+            let n = step * step;
+            rgba.extend(sum.iter().map(|v| (v / n) as u8));
+        }
+    }
+    Image {
+        width: w,
+        height: h,
+        rgba,
+    }
+}
+
+/// Small picture of all screens, as PNG bytes, for the live preview.
+pub fn preview_png(max_w: u32) -> anyhow::Result<Vec<u8>> {
+    png_bytes(&thumbnail(&imp::capture()?, max_w))
 }
 
 /// Takes a screenshot of all screens and saves it in the temp folder.
@@ -35,7 +106,7 @@ pub fn screenshot_file() -> anyhow::Result<PathBuf> {
     Ok(path)
 }
 
-pub use imp::foreground_is_fullscreen;
+pub use imp::{clipboard_is_private, foreground_is_fullscreen};
 
 #[cfg(windows)]
 mod imp {
@@ -83,6 +154,25 @@ mod imp {
             let m = mi.rcMonitor;
             r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
         }
+    }
+
+    /// Password managers mark what they copy as private; it is left out of
+    /// the clipboard history.
+    pub fn clipboard_is_private() -> bool {
+        use windows_sys::Win32::System::DataExchange::{
+            IsClipboardFormatAvailable, RegisterClipboardFormatW,
+        };
+        let names = [
+            "ExcludeClipboardContentFromMonitorProcessing",
+            "Clipboard Viewer Ignore",
+        ];
+        names.iter().any(|n| {
+            let w: Vec<u16> = n.encode_utf16().chain(std::iter::once(0)).collect();
+            unsafe {
+                let f = RegisterClipboardFormatW(w.as_ptr());
+                f != 0 && IsClipboardFormatAvailable(f) != 0
+            }
+        })
     }
 
     pub fn capture() -> anyhow::Result<Image> {
@@ -144,14 +234,55 @@ mod imp {
         false
     }
 
+    pub fn clipboard_is_private() -> bool {
+        false
+    }
+
+    #[cfg(not(test))]
     pub fn capture() -> anyhow::Result<Image> {
         anyhow::bail!("screenshots are only available on Windows")
+    }
+
+    /// Tests get a small gradient.
+    #[cfg(test)]
+    pub fn capture() -> anyhow::Result<Image> {
+        let (w, h) = (1280u32, 720u32);
+        let rgba = (0..w * h)
+            .flat_map(|i| [(i % w * 255 / w) as u8, (i / w * 255 / h) as u8, 80, 255])
+            .collect();
+        Ok(Image {
+            width: w,
+            height: h,
+            rgba,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnails_shrink_and_average() {
+        let img = Image {
+            width: 4,
+            height: 2,
+            rgba: [[0u8, 0, 0, 255], [100, 100, 100, 255]]
+                .iter()
+                .cycle()
+                .take(8)
+                .flatten()
+                .copied()
+                .collect(),
+        };
+        let t = thumbnail(&img, 2);
+        assert_eq!((t.width, t.height), (2, 1));
+        assert_eq!(&t.rgba[..4], &[50, 50, 50, 255]);
+        let small = thumbnail(&img, 10);
+        assert_eq!(small.width, 4);
+        let back = decode_png(&png_bytes(&t).unwrap()).unwrap();
+        assert_eq!(back.rgba, t.rgba);
+    }
 
     #[test]
     fn png_round_trip() {

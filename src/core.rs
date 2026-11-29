@@ -13,17 +13,22 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use crate::audio::Audio;
+use crate::cliphistory::ClipHistory;
 use crate::config::{Config, Role};
 use crate::files::{self, Progress, Transfers};
 use crate::identity::{self, Identity};
-use crate::input::{self, Capture, CaptureConfig, CaptureEvent, HotkeyAction, Injector};
+use crate::input::{
+    self, Capture, CaptureConfig, CaptureEvent, HotkeyAction, Injector, MouseScaler,
+};
 use crate::link::{Link, LinkEvent, LinkParams, LinkStatus};
 use crate::monitor;
 use crate::protocol::{Edge, Message, Plan, RemoteCommand, MAX_CLIPBOARD_BYTES};
+use crate::stats::Stats;
 use crate::winlayout::{self, Snapshot};
 
 /// Status key of the client's listener (it is not tied to one machine).
@@ -61,6 +66,20 @@ pub enum CoreCmd {
     },
     /// Use this monitor scene ("" = each monitor's checkbox). Saved.
     SetScene(String),
+    /// Send Wake-on-LAN to a saved machine.
+    Wake(String),
+    /// Apply the Day (`false`) or Night (`true`) brightness preset.
+    Preset {
+        night: bool,
+    },
+    /// Start or stop the live preview of a connected machine's screen.
+    Preview {
+        fingerprint: String,
+        on: bool,
+    },
+    /// Tests: pretend this text was just copied here.
+    #[cfg(test)]
+    Copied(String),
 }
 
 /// What the controller reports to the GUI.
@@ -77,6 +96,13 @@ pub enum UiEvent {
     Transfer(Progress),
     /// The monitor scene changed from outside the window (tray).
     Scene(String),
+    /// A live preview picture from a machine.
+    Preview {
+        fingerprint: String,
+        image: Arc<crate::desktop::Image>,
+    },
+    /// Keyboard hook state (host).
+    Capture(bool),
     Log(String),
 }
 
@@ -92,9 +118,13 @@ enum Event {
 #[derive(Clone)]
 pub struct Core {
     tx: Sender<Event>,
+    /// Time per machine (kept by the controller, read by the window).
+    pub stats: Arc<Mutex<Stats>>,
+    /// Texts copied on any machine.
+    pub clips: Arc<Mutex<ClipHistory>>,
 }
 
-/// Where the controller reads and writes files.
+/// Where the controller reads and writes files, and what it talks to.
 pub struct Paths {
     /// Received files.
     pub inbox: PathBuf,
@@ -102,6 +132,9 @@ pub struct Paths {
     pub outbox: Option<PathBuf>,
     /// Save the config when the tray changes it.
     pub save_config: bool,
+    /// Where time per machine is kept.
+    pub stats: Option<PathBuf>,
+    pub audio: Arc<dyn Audio>,
 }
 
 impl Core {
@@ -115,6 +148,8 @@ impl Core {
             inbox: files::inbox(),
             outbox: Some(files::outbox()),
             save_config: true,
+            stats: Some(identity::data_dir().join("stats.json")),
+            audio: Arc::new(crate::audio::System),
         };
         Self::spawn_with(identity, cfg, monitors, paths, ui)
     }
@@ -139,6 +174,11 @@ impl Core {
             })
             .expect("spawning the timer thread");
         let ui: Arc<dyn Fn(UiEvent) + Send + Sync> = Arc::new(ui);
+        let stats = Arc::new(Mutex::new(
+            paths.stats.as_deref().map(Stats::load).unwrap_or_default(),
+        ));
+        let clips = Arc::new(Mutex::new(ClipHistory::default()));
+        let (stats2, clips2) = (stats.clone(), clips.clone());
         thread::Builder::new()
             .name("deskbridge-core".into())
             .spawn(move || {
@@ -165,13 +205,23 @@ impl Core {
                     paths,
                     previous: None,
                     edges_paused: false,
+                    stats: stats2,
+                    clips: clips2,
+                    last_clip: String::new(),
+                    muted_by_us: false,
+                    preview_to: Vec::new(),
+                    scaler: MouseScaler::default(),
+                    ticks: 0,
                 };
+                if c.cfg.role == Role::Host {
+                    c.stats_switched(None);
+                }
                 for ev in rx {
                     c.handle(ev);
                 }
             })
             .expect("spawning the controller thread");
-        Core { tx }
+        Core { tx, stats, clips }
     }
 
     pub fn send(&self, cmd: CoreCmd) {
@@ -206,6 +256,16 @@ struct Controller {
     previous: Option<Option<String>>,
     /// Screen edges paused for a full-screen app.
     edges_paused: bool,
+    stats: Arc<Mutex<Stats>>,
+    clips: Arc<Mutex<ClipHistory>>,
+    /// Clipboard text last seen or set here, to notice new copies.
+    last_clip: String,
+    /// DeskBridge muted the sound (so it may unmute it).
+    muted_by_us: bool,
+    /// Links that asked for preview pictures.
+    preview_to: Vec<String>,
+    scaler: MouseScaler,
+    ticks: u64,
 }
 
 impl Controller {
@@ -301,6 +361,22 @@ impl Controller {
                 self.send_files(&peer, items);
             }
             CoreCmd::Back => self.hotkey(HotkeyAction::Back),
+            CoreCmd::Wake(fp) => self.wake(&identity::normalize(&fp)),
+            CoreCmd::Preset { night } => {
+                for (id, p) in &self.cfg.profiles {
+                    let Some((b, c)) = (if night { p.night } else { p.day }) else {
+                        continue;
+                    };
+                    for (code, value) in [(monitor::BRIGHTNESS, b), (monitor::CONTRAST, c)] {
+                        let _ = self.monitors.send(monitor::Cmd::SetVcp {
+                            id: id.clone(),
+                            code,
+                            value,
+                        });
+                    }
+                }
+                self.log(if night { "night preset" } else { "day preset" });
+            }
             CoreCmd::SendScreenshot { fingerprint } => match crate::desktop::screenshot_file() {
                 Ok(path) => self.on_cmd(CoreCmd::SendFiles {
                     fingerprint,
@@ -321,6 +397,12 @@ impl Controller {
                 });
                 (self.ui)(UiEvent::Scene(name));
             }
+            CoreCmd::Preview { fingerprint, on } => {
+                let key = self.link_key(&fingerprint);
+                self.send_to(&key, Message::PreviewRequest { on });
+            }
+            #[cfg(test)]
+            CoreCmd::Copied(text) => self.local_copied(text),
             CoreCmd::CancelTransfer(id) => {
                 let links = &self.links;
                 let role = self.cfg.role;
@@ -451,12 +533,17 @@ impl Controller {
                     "keyboard and mouse capture ready ({})",
                     keys.join(", ")
                 ));
+                (self.ui)(UiEvent::Capture(true));
             }
-            Err(e) => self.log(format!("capture unavailable: {e:#}")),
+            Err(e) => {
+                self.log(format!("capture unavailable: {e:#}"));
+                (self.ui)(UiEvent::Capture(false));
+            }
         }
     }
 
     fn stop(&mut self) {
+        self.save_stats();
         let keys: Vec<String> = self.links.keys().cloned().collect();
         for k in keys {
             self.lost(&k);
@@ -513,6 +600,7 @@ impl Controller {
             status,
         });
         if was && !now {
+            self.preview_to.retain(|k| *k != key);
             self.transfers.peer_lost(&peer_before);
             self.lost(&key);
         }
@@ -535,6 +623,9 @@ impl Controller {
                 // not on screen.
                 self.apply_plan(self.cfg.plan_for(None), true);
                 self.restore_windows();
+                let _ = self.monitors.send(monitor::Cmd::Undim);
+                self.set_away(false);
+                self.stats_switched(None);
                 self.log("link lost: keyboard and mouse are back on this PC");
             }
             Role::Client => {
@@ -545,6 +636,7 @@ impl Controller {
                 self.injector.release_all();
                 let plan = std::mem::take(&mut self.return_plan);
                 self.apply_plan(plan, true);
+                self.set_away(false);
                 self.log("link lost: monitors sent back to the PC");
             }
         }
@@ -711,8 +803,20 @@ impl Controller {
         }
         match ev {
             CaptureEvent::Input(m) => {
-                if let Some(t) = &self.target {
-                    self.send_to(t, m);
+                if let Some(t) = self.target.clone() {
+                    let m = match m {
+                        Message::MouseMove { dx, dy } => {
+                            let speed = self
+                                .cfg
+                                .machine_by_fp(&t)
+                                .map(|m| m.mouse_speed)
+                                .unwrap_or(100);
+                            let (dx, dy) = self.scaler.scale(dx, dy, speed);
+                            Message::MouseMove { dx, dy }
+                        }
+                        m => m,
+                    };
+                    self.send_to(&t, m);
                 }
             }
             CaptureEvent::Hotkey(action) => self.hotkey(action),
@@ -763,6 +867,13 @@ impl Controller {
                 if !plan.is_empty() {
                     self.save_windows();
                 }
+                if self.cfg.dim_left {
+                    let _ = self.monitors.send(monitor::Cmd::Dim {
+                        except: plan.iter().map(|(id, _)| id.clone()).collect(),
+                        percent: self.cfg.dim_percent,
+                    });
+                }
+                self.set_away(true);
                 self.apply_plan(plan.clone(), false);
             }
             Some(o) => {
@@ -824,6 +935,8 @@ impl Controller {
                 if !plan.is_empty() {
                     self.restore_windows();
                 }
+                let _ = self.monitors.send(monitor::Cmd::Undim);
+                self.set_away(false);
                 self.log("keyboard and mouse: this PC");
             }
         }
@@ -831,6 +944,8 @@ impl Controller {
             crate::osd::flash(self.cfg.machine_name.clone());
         }
         self.previous = Some(old);
+        self.scaler = MouseScaler::default();
+        self.stats_switched(new.as_deref());
         self.target = new.clone();
         (self.ui)(UiEvent::Active(new));
     }
@@ -857,7 +972,105 @@ impl Controller {
         }
     }
 
+    fn stats_switched(&self, target: Option<&str>) {
+        if let Ok(mut s) = self.stats.lock() {
+            s.switched(target.unwrap_or(crate::stats::HERE), chrono::Local::now());
+        }
+    }
+
+    fn save_stats(&self) {
+        let Some(path) = &self.paths.stats else {
+            return;
+        };
+        if let Ok(mut s) = self.stats.lock() {
+            s.flush(chrono::Local::now());
+            let _ = s.save(path);
+        }
+    }
+
+    /// Mutes this machine while the keyboard is elsewhere (if asked to), and
+    /// unmutes only what DeskBridge muted.
+    fn set_away(&mut self, away: bool) {
+        if away && self.cfg.mute_when_away && !self.muted_by_us {
+            match self.paths.audio.set_muted(true) {
+                Ok(was_muted) => self.muted_by_us = !was_muted,
+                Err(e) => self.log(format!("could not mute: {e:#}")),
+            }
+        } else if !away && self.muted_by_us {
+            self.muted_by_us = false;
+            if let Err(e) = self.paths.audio.set_muted(false) {
+                self.log(format!("could not unmute: {e:#}"));
+            }
+        }
+    }
+
+    fn remember_clip(&self, text: &str, from: &str) {
+        let when = chrono::Local::now().format("%H:%M").to_string();
+        if let Ok(mut h) = self.clips.lock() {
+            h.push(text, from, &when);
+        }
+    }
+
+    /// A text was copied on this machine: history, and the other machines.
+    fn local_copied(&mut self, text: String) {
+        self.last_clip = text.clone();
+        let me = self.cfg.machine_name.clone();
+        self.remember_clip(&text, &me);
+        if !self.cfg.sync_clipboard || text.len() > MAX_CLIPBOARD_BYTES {
+            return;
+        }
+        let keys = match self.cfg.role {
+            Role::Host => self.connected_machines(),
+            Role::Client => vec![LISTENER.to_string()],
+        };
+        for k in keys {
+            self.send_to(&k, Message::ClipCopied { text: text.clone() });
+        }
+    }
+
+    fn poll_clipboard(&mut self) {
+        if !self.cfg.sync_clipboard || crate::desktop::clipboard_is_private() {
+            return;
+        }
+        let Ok(mut cb) = arboard::Clipboard::new() else {
+            return;
+        };
+        if let Ok(text) = cb.get_text() {
+            if !text.is_empty() && text != self.last_clip {
+                self.local_copied(text);
+            }
+        }
+    }
+
+    fn send_previews(&mut self) {
+        let statuses = &self.statuses;
+        self.preview_to
+            .retain(|k| statuses.get(k).is_some_and(|s| s.is_connected()));
+        if self.preview_to.is_empty() {
+            return;
+        }
+        match crate::desktop::preview_png(640) {
+            Ok(bytes) => {
+                use base64::Engine;
+                let png = base64::engine::general_purpose::STANDARD.encode(bytes);
+                for k in self.preview_to.clone() {
+                    self.send_to(&k, Message::Preview { png: png.clone() });
+                }
+            }
+            Err(e) => {
+                self.log(format!("preview: {e:#}"));
+                self.preview_to.clear();
+            }
+        }
+    }
+
     fn tick(&mut self) {
+        self.ticks += 1;
+        if self.ticks.is_multiple_of(60) {
+            self.save_stats();
+        }
+        self.poll_clipboard();
+        self.send_previews();
         // Full-screen app in front: pause the screen edges (not hotkeys).
         if let Some(c) = &self.capture {
             let pause = self.cfg.pause_edges_fullscreen
@@ -902,6 +1115,8 @@ impl Controller {
                 }
             }
             Message::Clipboard { text } => {
+                self.last_clip = text.clone();
+                self.remember_clip(&text, &self.cfg.machine_name(&peer));
                 self.clipboard_set(text.clone());
                 // Host: pass it on when going straight from one machine to another.
                 if let Some(t) = &self.target {
@@ -911,6 +1126,40 @@ impl Controller {
                 }
             }
             Message::ApplyPlan { plan } => self.apply_plan(plan, false),
+            Message::ClipCopied { text } => {
+                self.remember_clip(&text, &self.cfg.machine_name(&peer));
+                // The PC passes it on to the other machines.
+                if self.cfg.role == Role::Host {
+                    for k in self.connected_machines() {
+                        if k != key {
+                            self.send_to(&k, Message::ClipCopied { text: text.clone() });
+                        }
+                    }
+                }
+            }
+            Message::PreviewRequest { on } => {
+                self.preview_to.retain(|k| *k != key);
+                if on {
+                    self.preview_to.push(key.clone());
+                    self.log(format!(
+                        "{} is watching this screen",
+                        self.cfg.machine_name(&peer)
+                    ));
+                }
+            }
+            Message::Preview { png } => {
+                use base64::Engine;
+                let image = base64::engine::general_purpose::STANDARD
+                    .decode(png.as_bytes())
+                    .ok()
+                    .and_then(|b| crate::desktop::decode_png(&b).ok());
+                if let Some(image) = image {
+                    (self.ui)(UiEvent::Preview {
+                        fingerprint: peer,
+                        image: Arc::new(image),
+                    });
+                }
+            }
             m @ (Message::FileOffer { .. }
             | Message::FileChunk { .. }
             | Message::FileDone { .. }
@@ -985,6 +1234,7 @@ impl Controller {
                 if was.is_none() {
                     // This machine's monitors are coming back.
                     self.restore_windows();
+                    self.set_away(false);
                 }
                 (self.ui)(UiEvent::Active(Some(peer.clone())));
                 if was.is_none() && self.cfg.show_switch_label {
@@ -997,6 +1247,7 @@ impl Controller {
                     self.injector.release_all();
                     (self.ui)(UiEvent::Active(None));
                     self.share_clipboard(LISTENER);
+                    self.set_away(true);
                     self.log("keyboard and mouse: back to the PC");
                 }
                 // The monitors show this machine, so it switches them.
@@ -1016,6 +1267,7 @@ impl Controller {
                     self.driven_by = None;
                     (self.ui)(UiEvent::Active(None));
                     self.share_clipboard(LISTENER);
+                    self.set_away(true);
                     self.send_to(
                         LISTENER,
                         Message::Leave {
@@ -1063,7 +1315,19 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(15);
 
+    /// Records mute calls instead of touching the sound.
+    #[derive(Default)]
+    struct FakeAudio(Mutex<Vec<bool>>);
+
+    impl Audio for FakeAudio {
+        fn set_muted(&self, muted: bool) -> anyhow::Result<bool> {
+            self.0.lock().unwrap().push(muted);
+            Ok(false)
+        }
+    }
+
     struct Node {
+        audio: Arc<FakeAudio>,
         core: Core,
         ui: Receiver<UiEvent>,
         mon: Receiver<monitor::Cmd>,
@@ -1093,12 +1357,29 @@ mod tests {
         }
 
         /// The next monitor plan this machine applies.
+        /// The next monitor plan, skipping brightness commands.
         fn next_plan(&self) -> (Plan, bool) {
-            match self.mon.recv_timeout(WAIT) {
-                Ok(monitor::Cmd::Apply { plan, quiet, .. }) => (plan, quiet),
-                Ok(other) => panic!("unexpected monitor command {other:?}"),
-                Err(_) => panic!("no monitor plan"),
+            loop {
+                match self.mon.recv_timeout(WAIT) {
+                    Ok(monitor::Cmd::Apply { plan, quiet, .. }) => return (plan, quiet),
+                    Ok(monitor::Cmd::Dim { .. } | monitor::Cmd::Undim) => {}
+                    Ok(other) => panic!("unexpected monitor command {other:?}"),
+                    Err(_) => panic!("no monitor plan"),
+                }
             }
+        }
+
+        /// Waits for a monitor command `f` accepts, skipping others.
+        fn wait_mon<T>(&self, what: &str, mut f: impl FnMut(&monitor::Cmd) -> Option<T>) -> T {
+            let end = Instant::now() + WAIT;
+            while Instant::now() < end {
+                if let Ok(c) = self.mon.recv_timeout(Duration::from_millis(50)) {
+                    if let Some(t) = f(&c) {
+                        return t;
+                    }
+                }
+            }
+            panic!("timed out waiting for {what}");
         }
 
         fn no_plan(&self) {
@@ -1121,15 +1402,24 @@ mod tests {
         let (mon_tx, mon) = mpsc::channel();
         let fp = identity::normalize(&id.fingerprint);
         let ui_tx = Mutex::new(ui_tx);
+        let audio = Arc::new(FakeAudio::default());
         let paths = Paths {
             inbox,
             outbox,
             save_config: false,
+            stats: None,
+            audio: audio.clone(),
         };
         let core = Core::spawn_with(id, cfg, mon_tx, paths, move |e| {
             let _ = ui_tx.lock().unwrap().send(e);
         });
-        Node { core, ui, mon, fp }
+        Node {
+            audio,
+            core,
+            ui,
+            mon,
+            fp,
+        }
     }
 
     fn base_cfg(role: Role, name: &str) -> Config {
@@ -1153,6 +1443,11 @@ mod tests {
     }
 
     fn desk(tag: &str) -> Desk {
+        desk_with(tag, |_| {})
+    }
+
+    /// `desk`, with `tweak` applied to every machine's settings.
+    fn desk_with(tag: &str, tweak: impl Fn(&mut Config)) -> Desk {
         let dir = std::env::temp_dir().join(format!("db-core-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let id = |n: &str| Arc::new(identity::load_or_create(&dir.join(n)).unwrap());
@@ -1201,8 +1496,12 @@ mod tests {
             name: "MON only".into(),
             monitors: vec!["MON".into()],
         });
-        let l1 = spawn(id1, client("L1", p1), dir.join("in-l1"), None);
-        let l2 = spawn(id2, client("L2", p2), dir.join("in-l2"), None);
+        let (mut c1, mut c2) = (client("L1", p1), client("L2", p2));
+        for c in [&mut host, &mut c1, &mut c2] {
+            tweak(c);
+        }
+        let l1 = spawn(id1, c1, dir.join("in-l1"), None);
+        let l2 = spawn(id2, c2, dir.join("in-l2"), None);
         let host = spawn(hid, host, dir.join("in-host"), Some(dir.join("outbox")));
         for n in [&l1, &l2, &host] {
             n.core.send(CoreCmd::Start);
@@ -1393,6 +1692,116 @@ mod tests {
             _ => None,
         });
         assert_eq!(std::fs::read(saved).unwrap(), b"not really a photo");
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+
+    #[test]
+    fn monitors_left_behind_are_dimmed_and_restored() {
+        let d = desk_with("dim", |c| {
+            c.dim_left = true;
+            c.dim_percent = 15;
+        });
+        let (h, l2) = (&d.host, &d.l2);
+        // L2 is only on MON: MON2 stays on the PC and is dimmed.
+        h.core.send(CoreCmd::SwitchTo(Some(l2.fp.clone())));
+        let (except, percent) = h.wait_mon("dim", |c| match c {
+            monitor::Cmd::Dim { except, percent } => Some((except.clone(), *percent)),
+            _ => None,
+        });
+        assert_eq!((except, percent), (vec!["MON".to_string()], 15));
+        l2.wait_active(Some(&h.fp));
+        h.core.send(CoreCmd::SwitchTo(None));
+        h.wait_mon("undim", |c| matches!(c, monitor::Cmd::Undim).then_some(()));
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+
+    #[test]
+    fn sound_is_muted_while_away_and_only_unmuted_by_us() {
+        let d = desk_with("mute", |c| c.mute_when_away = true);
+        let (h, l1) = (&d.host, &d.l1);
+        h.core.send(CoreCmd::SwitchTo(Some(l1.fp.clone())));
+        l1.wait_active(Some(&h.fp));
+        h.core.send(CoreCmd::SwitchTo(None));
+        h.wait_active(None);
+        l1.wait_active(None);
+        // The PC muted when it left and unmuted when it came back; the
+        // laptop was never muted by us before, then muted when left.
+        let wait = Instant::now() + WAIT;
+        while l1.audio.0.lock().unwrap().is_empty() && Instant::now() < wait {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(*h.audio.0.lock().unwrap(), vec![true, false]);
+        assert_eq!(*l1.audio.0.lock().unwrap(), vec![true]);
+        h.core.send(CoreCmd::SwitchTo(Some(l1.fp.clone())));
+        l1.wait_active(Some(&h.fp));
+        assert_eq!(*l1.audio.0.lock().unwrap(), vec![true, false]);
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+
+    #[test]
+    fn live_preview_sends_small_pictures_while_open() {
+        let d = desk("preview");
+        let (h, l1) = (&d.host, &d.l1);
+        h.core.send(CoreCmd::Preview {
+            fingerprint: l1.fp.clone(),
+            on: true,
+        });
+        let (from, w, hgt) = h.wait_ui("preview picture", |e| match e {
+            UiEvent::Preview { fingerprint, image } => {
+                Some((fingerprint.clone(), image.width, image.height))
+            }
+            _ => None,
+        });
+        assert_eq!(from, l1.fp);
+        assert!(w <= 640 && w > 0 && hgt > 0, "{w}x{hgt}");
+        h.core.send(CoreCmd::Preview {
+            fingerprint: l1.fp.clone(),
+            on: false,
+        });
+        // Drain what was already on its way, then nothing more arrives.
+        std::thread::sleep(Duration::from_millis(1500));
+        while h.ui.try_recv().is_ok() {}
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(
+            !h.ui
+                .try_iter()
+                .any(|e| matches!(e, UiEvent::Preview { .. })),
+            "pictures kept coming after the preview was closed"
+        );
+        let _ = std::fs::remove_dir_all(&d.dir);
+    }
+
+    #[test]
+    fn copied_text_reaches_every_machines_history() {
+        let d = desk_with("clips", |c| c.sync_clipboard = true);
+        let (h, l1, l2) = (&d.host, &d.l1, &d.l2);
+        l1.core.send(CoreCmd::Copied(
+            "meeting link: https://example.com/x".into(),
+        ));
+        let has = |n: &Node, text: &str, from: &str| {
+            let end = Instant::now() + WAIT;
+            while Instant::now() < end {
+                if n.core
+                    .clips
+                    .lock()
+                    .unwrap()
+                    .search(text)
+                    .iter()
+                    .any(|e| e.from == from)
+                {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            false
+        };
+        assert!(has(l1, "meeting link", "L1"));
+        assert!(has(h, "meeting link", "L1"), "the PC got it");
+        assert!(
+            has(l2, "meeting link", "PC"),
+            "passed on to the other laptop"
+        );
+        // The other machines' clipboards are not replaced.
         let _ = std::fs::remove_dir_all(&d.dir);
     }
 

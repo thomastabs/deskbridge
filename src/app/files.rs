@@ -111,6 +111,7 @@ impl App {
             "You can also drop files on this window. Received files are saved in \
              Downloads\\DeskBridge. Only text is copied with the clipboard.",
         ));
+        self.clip_history_ui(ui);
         ui.separator();
 
         if self.transfers.is_empty() {

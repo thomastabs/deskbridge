@@ -1,6 +1,6 @@
 [package]
 name = "deskbridge"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "Software KVM switch and monitor input manager for a PC + laptop desk"
 license = "MIT"
@@ -26,6 +26,9 @@ raw-window-handle = "0.6"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls", "json"] }
 base64 = "0.23.1"
 png = "0.18.1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+getrandom = "0.2"
+qrcode = { version = "0.15.0", default-features = false }
 
 [profile.release]
 opt-level = 3
@@ -36,7 +39,8 @@ strip = true
 mslnk = "0.1.8"
 rfd = "0.18.0"
 tray-icon = "0.27.0"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Shutdown", "Win32_Security", "Win32_UI_Shell", "Win32_Globalization", "Win32_Graphics_Gdi"] }
+windows = { version = "0.62.2", features = ["Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Shutdown", "Win32_Security", "Win32_UI_Shell", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_System_DataExchange"] }
 
 [target."cfg(windows)".build-dependencies]
 winresource = "0.1.34"

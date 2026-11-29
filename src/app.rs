@@ -1,12 +1,14 @@
 //! The egui front end: Machines, Monitors, Files, Settings, Updates, Log and
 //! Help tabs.
 
+mod extras;
 mod files;
 mod help;
 mod layout;
 mod machines;
 mod settings;
 mod showcase;
+mod wizard;
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -68,6 +70,26 @@ pub struct App {
     tested: HashMap<String, Vec<(u16, String)>>,
     /// "Send to" entries last written, to avoid rewriting them on every save.
     send_to_written: Option<Vec<(String, String)>>,
+    /// What the phone remote shows.
+    live: crate::remote::Live,
+    remote: Option<crate::remote::Remote>,
+    /// Key the running remote was started with.
+    remote_key_running: String,
+    /// Last health check results.
+    health: Option<Vec<crate::health::Finding>>,
+    /// Mini window mode.
+    mini: bool,
+    clip_query: String,
+    /// Setup wizard step, when it is open.
+    wizard: Option<usize>,
+    /// Switch history length when the wizard's hotkey step started.
+    wizard_mark: usize,
+    /// Last window rectangle seen, and since when it has not changed.
+    window_seen: Option<([f32; 4], std::time::Instant)>,
+    /// Keyboard hook state, once the link has started (host).
+    capture_ok: Option<bool>,
+    /// Open live previews by machine fingerprint.
+    previews: HashMap<String, PreviewWindow>,
     /// README screenshot mode (sample data, nothing saved).
     showcase: Option<showcase::Showcase>,
     /// Name typed for a new monitor scene.
@@ -110,6 +132,10 @@ pub(crate) struct MenuBase {
     scenes: Vec<String>,
     active_scene: String,
     host: bool,
+    this_pc: String,
+    /// Machines with a MAC (can be woken).
+    wakeable: Vec<String>,
+    has_presets: bool,
 }
 
 impl MenuBase {
@@ -123,6 +149,44 @@ impl MenuBase {
             scenes: cfg.scenes.iter().map(|s| s.name.clone()).collect(),
             active_scene: cfg.active_scene.clone(),
             host: cfg.role == Role::Host,
+            this_pc: cfg.machine_name.clone(),
+            wakeable: cfg
+                .machines
+                .iter()
+                .filter(|m| !m.mac.trim().is_empty())
+                .map(|m| identity::normalize(&m.fingerprint))
+                .collect(),
+            has_presets: cfg
+                .profiles
+                .values()
+                .any(|p| p.day.is_some() || p.night.is_some()),
+        }
+    }
+
+    /// What the phone remote shows.
+    fn live(
+        &self,
+        statuses: &HashMap<String, LinkStatus>,
+        active: Option<String>,
+    ) -> crate::remote::LiveState {
+        let menu = self.menu(statuses);
+        crate::remote::LiveState {
+            this_pc: self.this_pc.clone(),
+            host: self.host,
+            active,
+            machines: menu
+                .machines
+                .into_iter()
+                .map(|m| crate::remote::RemoteMachine {
+                    can_wake: self.wakeable.contains(&m.fingerprint),
+                    fingerprint: m.fingerprint,
+                    name: m.name,
+                    connected: m.connected,
+                })
+                .collect(),
+            scenes: self.scenes.clone(),
+            active_scene: self.active_scene.clone(),
+            has_presets: self.has_presets,
         }
     }
 
@@ -150,6 +214,13 @@ impl MenuBase {
             host: self.host,
         }
     }
+}
+
+/// A live preview of another machine's screen.
+#[derive(Default)]
+pub(crate) struct PreviewWindow {
+    image: Option<Arc<crate::desktop::Image>>,
+    texture: Option<egui::TextureHandle>,
 }
 
 /// One entry of the switch history.
@@ -206,6 +277,8 @@ impl App {
         guards.hidden.store(background, Ordering::SeqCst);
 
         let menu_base = Arc::new(Mutex::new(MenuBase::of(&cfg)));
+        let live: crate::remote::Live =
+            Arc::new(Mutex::new(MenuBase::of(&cfg).live(&HashMap::new(), None)));
         let (ui_tx, ui_rx) = mpsc::channel();
         let core = identity.as_ref().ok().map(|id| {
             let ctx = cc.egui_ctx.clone();
@@ -214,8 +287,9 @@ impl App {
             let ui_tx = Mutex::new(ui_tx);
             // The controller reports here even while the window is hidden,
             // so the tray icon always shows the real state.
-            let state = Mutex::new((HashMap::<String, LinkStatus>::new(), false));
+            let state = Mutex::new((HashMap::<String, LinkStatus>::new(), None::<String>));
             let base = menu_base.clone();
+            let live = live.clone();
             Core::spawn(id.clone(), cfg.clone(), mon_tx.clone(), move |ev| {
                 if let Ok(mut st) = state.lock() {
                     match &ev {
@@ -226,7 +300,7 @@ impl App {
                             }
                         }
                         UiEvent::Active(a) => {
-                            st.1 = a.is_some();
+                            st.1 = a.clone();
                             busy.store(a.is_some(), Ordering::SeqCst);
                         }
                         UiEvent::Scene(name) => {
@@ -236,9 +310,12 @@ impl App {
                             }
                         }
                         UiEvent::Log(line) => logfile::write(line),
-                        UiEvent::Transfer(_) => {}
+                        UiEvent::Transfer(_) | UiEvent::Preview { .. } | UiEvent::Capture(_) => {}
                     }
-                    tray_handle.set_state(tray_state(&st.0, st.1));
+                    tray_handle.set_state(tray_state(&st.0, st.1.is_some()));
+                    if let (Ok(b), Ok(mut l)) = (base.lock(), live.lock()) {
+                        *l = b.live(&st.0, st.1.clone());
+                    }
                 }
                 if let Ok(tx) = ui_tx.lock() {
                     let _ = tx.send(ev);
@@ -335,6 +412,17 @@ impl App {
             tested: HashMap::new(),
             new_scene: String::new(),
             showcase: showcase::Showcase::from_env(),
+            capture_ok: None,
+            previews: HashMap::new(),
+            live: live.clone(),
+            remote: None,
+            remote_key_running: String::new(),
+            health: None,
+            mini: false,
+            clip_query: String::new(),
+            wizard: None,
+            wizard_mark: 0,
+            window_seen: None,
             send_to_written: None,
             unseen_files: 0,
             file_target: None,
@@ -364,6 +452,10 @@ impl App {
         if app.cfg.profiles.is_empty() && app.cfg.machines.is_empty() {
             app.tab = Tab::Help;
         }
+        if !app.cfg.setup_done && app.showcase.is_none() {
+            app.start_wizard();
+        }
+        app.sync_remote();
         if app.showcase.is_some() {
             app.load_showcase_data();
             ctx_size(&cc.egui_ctx);
@@ -431,7 +523,11 @@ impl App {
         if let Ok(mut b) = self.menu_base.lock() {
             *b = MenuBase::of(&self.cfg);
             self.tray.set_menu(b.menu(&self.statuses));
+            if let Ok(mut l) = self.live.lock() {
+                *l = b.live(&self.statuses, self.active.clone());
+            }
         }
+        self.sync_remote();
         self.sync_send_to();
         self.sync_discovery();
         match self.cfg.save() {
@@ -560,6 +656,14 @@ impl App {
                     self.active = a;
                 }
                 UiEvent::Scene(name) => self.cfg.active_scene = name,
+                UiEvent::Capture(ok) => self.capture_ok = Some(ok),
+                UiEvent::Preview { fingerprint, image } => {
+                    // Shown only while its window is open.
+                    if let Some(p) = self.previews.get_mut(&fingerprint) {
+                        p.image = Some(image);
+                        p.texture = None;
+                    }
+                }
                 UiEvent::Log(s) => self.show_log(s),
                 UiEvent::Transfer(p) => {
                     if p.incoming && p.state == crate::files::TransferState::Done {
@@ -1110,8 +1214,10 @@ impl App {
         egui::ScrollArea::vertical()
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                for line in &self.log {
+                let lines = self.log.clone();
+                for (i, line) in lines.iter().enumerate() {
                     ui.monospace(line);
+                    self.explain_ui(ui, line, i);
                 }
             });
     }
@@ -1170,6 +1276,17 @@ impl eframe::App for App {
             tray::hide_window(self.hwnd);
             self.guards.hidden.store(true, Ordering::SeqCst);
         }
+        self.remember_window(ctx);
+        self.preview_windows(ctx);
+
+        if self.mini {
+            self.mini_ui(ctx);
+            return;
+        }
+        if self.wizard.is_some() {
+            egui::CentralPanel::default().show(ctx, |ui| self.wizard_ui(ui));
+            return;
+        }
 
         egui::TopBottomPanel::top("tabs").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -1194,6 +1311,13 @@ impl eframe::App for App {
                 ui.selectable_value(&mut self.tab, Tab::Log, tr("Log"));
                 ui.selectable_value(&mut self.tab, Tab::Help, tr("Help"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .small_button(tr("Mini"))
+                        .on_hover_text(tr("A small bar that stays on top"))
+                        .clicked()
+                    {
+                        self.set_mini(true, ui.ctx());
+                    }
                     self.status_badge(ui);
                 });
             });

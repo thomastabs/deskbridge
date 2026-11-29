@@ -147,6 +147,19 @@ pub enum Message {
         id: u64,
         reason: String,
     },
+    /// Start (`on`) or stop sending `Preview` pictures of your screen.
+    PreviewRequest {
+        on: bool,
+    },
+    /// A small PNG of the sender's screens (base64).
+    Preview {
+        png: String,
+    },
+    /// Text copied on the sender, for the clipboard history (does not
+    /// change the receiver's clipboard).
+    ClipCopied {
+        text: String,
+    },
     Heartbeat,
 }
 

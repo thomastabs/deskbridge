@@ -57,6 +57,11 @@ impl App {
 
     pub(super) fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let running = self.running();
+        self.health_ui(ui);
+        if ui.button(tr("Run setup again")).clicked() {
+            self.start_wizard();
+        }
+        ui.separator();
 
         ui.heading(tr("Link"));
         if self.statuses.is_empty() || !running {
@@ -203,6 +208,28 @@ impl App {
                 }
             });
         }
+        save |= ui
+            .checkbox(
+                &mut self.cfg.mute_when_away,
+                tr("Mute this computer's sound while the keyboard is elsewhere"),
+            )
+            .changed();
+        if self.cfg.role == Role::Host {
+            ui.horizontal(|ui| {
+                save |= ui
+                    .checkbox(
+                        &mut self.cfg.dim_left,
+                        tr("Dim monitors that stay on this PC while I'm on another machine, to"),
+                    )
+                    .changed();
+                save |= ui
+                    .add_enabled(
+                        self.cfg.dim_left,
+                        egui::Slider::new(&mut self.cfg.dim_percent, 0..=80).suffix(" %"),
+                    )
+                    .drag_stopped();
+            });
+        }
         ui.separator();
 
         ui.heading(tr("Files"));
@@ -231,6 +258,12 @@ impl App {
             .checkbox(
                 &mut self.cfg.auto_start_link,
                 tr("Start the link when DeskBridge opens"),
+            )
+            .changed();
+        save |= ui
+            .checkbox(
+                &mut self.cfg.start_minimised,
+                tr("Open hidden in the tray (the window opens from the tray icon)"),
             )
             .changed();
         if self.tray_ok {
@@ -264,6 +297,9 @@ impl App {
         ui.separator();
 
         self.admin_ui(ui);
+        ui.separator();
+
+        self.remote_ui(ui);
         ui.separator();
 
         ui.heading(tr("Language"));

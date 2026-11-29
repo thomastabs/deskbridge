@@ -4,6 +4,7 @@
 //! not guaranteed to be `Send`, so a dedicated worker thread owns them. The GUI
 //! talks to it through two channels (`Cmd` in, `Event` out).
 
+use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
@@ -55,6 +56,14 @@ pub enum Cmd {
         code: u8,
         value: u16,
     },
+    /// Lower the brightness of every monitor not in `except` to `percent`
+    /// of its maximum, remembering the old value.
+    Dim {
+        except: Vec<String>,
+        percent: u16,
+    },
+    /// Put back the brightness `Dim` changed.
+    Undim,
     /// Try each input and report which show a picture, then go back.
     TestInputs {
         id: String,
@@ -190,6 +199,12 @@ fn enumerate(ev: &dyn Fn(Event), previous: &[String]) -> Vec<Known> {
     known
 }
 
+/// Finds the monitors and reads their state, once (for `--health-report`).
+pub fn scan() -> Vec<MonitorInfo> {
+    let mut known = enumerate(&|_| {}, &[]);
+    known.iter_mut().map(describe).collect()
+}
+
 fn describe(k: &mut Known) -> MonitorInfo {
     let current_input = read(k, INPUT_SOURCE).map(|(v, _)| v);
     // Only ask for what the monitor says it supports; some hang on others.
@@ -316,6 +331,8 @@ fn set_input(
 
 fn worker(cmd_rx: Receiver<Cmd>, self_tx: Sender<Cmd>, ev_tx: Sender<Event>, ctx: egui::Context) {
     let mut displays: Vec<Known> = Vec::new();
+    // Brightness before dimming, by monitor.
+    let mut dimmed: HashMap<String, u16> = HashMap::new();
     let send = |e: Event| {
         let _ = ev_tx.send(e);
         ctx.request_repaint();
@@ -382,6 +399,34 @@ fn worker(cmd_rx: Receiver<Cmd>, self_tx: Sender<Cmd>, ev_tx: Sender<Event>, ctx
                 // Anything else that was queued runs after.
                 for c in later {
                     let _ = self_tx.send(c);
+                }
+            }
+            Cmd::Dim { except, percent } => {
+                for k in displays.iter_mut().filter(|k| !except.contains(&k.key)) {
+                    let Some((cur, max)) = read(k, BRIGHTNESS) else {
+                        continue;
+                    };
+                    let target = (max as u32 * percent.min(100) as u32 / 100) as u16;
+                    if target >= cur {
+                        continue;
+                    }
+                    dimmed.entry(k.key.clone()).or_insert(cur);
+                    if k.display.handle.set_vcp_feature(BRIGHTNESS, target).is_ok() {
+                        send(Event::Info(format!("{}: dimmed", k.name)));
+                    }
+                }
+            }
+            Cmd::Undim => {
+                // Monitors not here now (showing another computer) keep
+                // their value for the next time.
+                let keys: Vec<String> = dimmed.keys().cloned().collect();
+                for key in keys {
+                    if let Some(k) = displays.iter_mut().find(|k| k.key == key) {
+                        let v = dimmed[&key];
+                        if k.display.handle.set_vcp_feature(BRIGHTNESS, v).is_ok() {
+                            dimmed.remove(&key);
+                        }
+                    }
                 }
             }
             Cmd::TestInputs { id, inputs, back } => {
