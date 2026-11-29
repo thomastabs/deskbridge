@@ -1,4 +1,13 @@
-# DeskBridge
+<p align="center">
+  <img src="assets/deskbridge.png" alt="DeskBridge icon" width="128" height="128">
+</p>
+
+<h1 align="center">DeskBridge</h1>
+
+<p align="center">
+  <a href="https://github.com/thomastabs/deskbridge/releases/latest"><img src="https://img.shields.io/github/v/release/thomastabs/deskbridge" alt="Latest release"></a>
+  <a href="https://github.com/thomastabs/deskbridge/actions/workflows/ci.yml"><img src="https://github.com/thomastabs/deskbridge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
 
 A software KVM switch and monitor input manager for a desk shared by a PC and
 one or more laptops, written in Rust with an [egui](https://github.com/emilk/egui) GUI.
