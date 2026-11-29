@@ -183,31 +183,34 @@ impl App {
                 self.cfg.machine_name(k)
             }
         };
-        ui.collapsing(tr("Time on each machine"), |ui| {
-            for (title, data) in [
-                (tr("Today"), view.day(today)),
-                (tr("Last 7 days"), view.last_days(today, 7)),
-            ] {
-                ui.strong(title);
-                let total: u64 = data.values().sum::<u64>().max(1);
-                if data.is_empty() {
-                    ui.weak(tr("Nothing yet."));
+        egui::CollapsingHeader::new(tr("Time on each machine"))
+            .id_salt("time-per-machine")
+            .default_open(true)
+            .show(ui, |ui| {
+                for (title, data) in [
+                    (tr("Today"), view.day(today)),
+                    (tr("Last 7 days"), view.last_days(today, 7)),
+                ] {
+                    ui.strong(title);
+                    let total: u64 = data.values().sum::<u64>().max(1);
+                    if data.is_empty() {
+                        ui.weak(tr("Nothing yet."));
+                    }
+                    let mut rows: Vec<(String, u64)> =
+                        data.iter().map(|(k, v)| (name(k), *v)).collect();
+                    rows.sort_by_key(|r| std::cmp::Reverse(r.1));
+                    for (n, secs) in rows {
+                        ui.horizontal(|ui| {
+                            ui.add_sized([120.0, 18.0], egui::Label::new(n).truncate());
+                            ui.add(
+                                egui::ProgressBar::new(secs as f32 / total as f32)
+                                    .desired_width(200.0)
+                                    .text(stats::human(secs)),
+                            );
+                        });
+                    }
                 }
-                let mut rows: Vec<(String, u64)> =
-                    data.iter().map(|(k, v)| (name(k), *v)).collect();
-                rows.sort_by_key(|r| std::cmp::Reverse(r.1));
-                for (n, secs) in rows {
-                    ui.horizontal(|ui| {
-                        ui.add_sized([120.0, 18.0], egui::Label::new(n).truncate());
-                        ui.add(
-                            egui::ProgressBar::new(secs as f32 / total as f32)
-                                .desired_width(200.0)
-                                .text(stats::human(secs)),
-                        );
-                    });
-                }
-            }
-        });
+            });
     }
 
     pub(super) fn clip_history_ui(&mut self, ui: &mut egui::Ui) {

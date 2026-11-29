@@ -75,6 +75,23 @@
 - [x] Copy diagnostics for bug reports
 - [x] Screen edges paused while a full-screen app is in front
 
+## Milestone 8: easier and calmer (0.8)
+
+Plan: [PLAN-0.8.md](PLAN-0.8.md). Tests: [TEST-PLAN.md](TEST-PLAN.md).
+
+- [x] Setup wizard on first run
+- [x] Health check with fixes; plain explanations for logged errors
+- [x] Dim the monitors left behind
+- [x] Mini always-on-top window
+- [x] Window position remembered; start hidden in the tray
+- [x] Time spent on each machine
+- [x] Mouse speed per machine
+- [x] Mute while away
+- [x] Phone remote (local web page with a QR code)
+- [x] Live preview of another machine's screen
+- [x] Clipboard history shared between machines
+- [x] Test scripts for real hardware (`scripts/test`)
+
 ## Open questions
 
 - Do both monitors accept DDC commands while showing the other input? If yes,

@@ -7,6 +7,8 @@ outra máquina. Este guia também está na aplicação (separador Ajuda).
 
 ## Início rápido
 
+Da primeira vez que o DeskBridge abre, um assistente guia estes passos.
+
 1. Abra o DeskBridge em todos os computadores. Carregue em **Instalar** na
    barra no topo para que apareça no menu Iniciar e na Pesquisa do Windows.
 2. No menu de cada monitor, ative o **DDC/CI**.
@@ -55,7 +57,21 @@ outra máquina. Este guia também está na aplicação (separador Ajuda).
   do ecrã não fazem nada, para o rato não fugir para outra máquina a meio do
   jogo. Os atalhos continuam a funcionar.
 - **Mudanças recentes** (separador Máquinas) mostra para onde foi o teclado e
-  quando.
+  quando; **Tempo em cada máquina** mostra os totais de hoje e dos últimos 7
+  dias.
+- **Janela mini**: o botão **Mini** (em cima, à direita) transforma a janela
+  numa barra pequena sempre à frente, com um botão por máquina e Voltar.
+- **Pré-visualizar** (separador Máquinas) mostra o ecrã de uma máquina ligada
+  numa janela pequena, cerca de uma vez por segundo, sem mudar.
+- **Velocidade do rato** por máquina (Máquinas, Editar), quando o cursor de
+  uma máquina parece mais lento.
+- **Som**: nas Definições pode silenciar cada computador enquanto o teclado
+  está noutro, e voltar a ligar o som quando regressa.
+- **Escurecer**: nas Definições pode escurecer os monitores que ficam neste
+  PC enquanto trabalha noutra máquina.
+- **Comando no telemóvel**: Definições, Comando no telemóvel: leia o código QR
+  para mudar de máquina, de cenário, bloquear, acordar e aplicar Dia/Noite a
+  partir do telemóvel.
 
 ## Separador Monitores
 
@@ -134,6 +150,10 @@ administrador só são repostas se o DeskBridge também correr como administrado
 - **Arranque**: iniciar a ligação ao abrir; iniciar com o Windows.
 - **Modo de administrador**: ver abaixo.
 - **Idioma**: inglês ou português, ou igual ao Windows.
+- **Verificação**: **Verificar tudo** analisa as ligações, os monitores, o
+  atalho e as versões, e oferece uma correção ao lado de cada problema (por
+  exemplo **Permitir na firewall**). **Configurar de novo** reabre o
+  assistente de configuração.
 - **Reportar problemas**: **Abrir pasta do registo** mostra o `deskbridge.log`;
   **Copiar diagnóstico** copia versões, definições (sem impressões digitais nem
   endereços) e as últimas 200 linhas do registo.
@@ -177,6 +197,10 @@ administrador só são repostas se o DeskBridge também correr como administrado
 
 ## Resolução de problemas
 
+- **Comece por Definições, Verificar tudo**: indica a causa provável e
+  oferece uma correção. No separador Registo, os erros conhecidos têm uma
+  explicação por baixo.
+
 - **Nenhum monitor listado**: ative o DDC/CI no menu do monitor e carregue em
   Atualizar. Algumas docks e adaptadores bloqueiam o DDC.
 - **"O Windows já não vê este monitor"**: está a mostrar outro computador.
@@ -197,6 +221,9 @@ administrador só são repostas se o DeskBridge também correr como administrado
   software de segurança.
 - **Reportar um problema**: Definições, **Copiar diagnóstico**, e cole no
   pedido (ou anexe o `deskbridge.log`).
+- **Histórico da área de transferência** (separador Ficheiros): os últimos
+  textos copiados em qualquer máquina, só em memória. As palavras-passe de
+  gestores de palavras-passe ficam de fora.
 
 ## Segurança
 

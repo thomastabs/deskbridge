@@ -7,6 +7,8 @@ also in the app (Help tab).
 
 ## Quick start
 
+The first time DeskBridge opens, a setup wizard walks through these steps.
+
 1. Run DeskBridge on every computer. Press **Install** in the bar at the top so
    it appears in the Start menu and Windows Search.
 2. In every monitor's own on-screen menu, turn on **DDC/CI**.
@@ -52,7 +54,20 @@ also in the app (Help tab).
   off, if its MAC is filled in.
 - **Games**: while a full-screen app is in front, screen edges do nothing, so
   the mouse is not pulled to another machine mid-game. Hotkeys still work.
-- **Recent switches** (Machines tab) lists where the keyboard went and when.
+- **Recent switches** (Machines tab) lists where the keyboard went and when;
+  **Time on each machine** shows today's and the last 7 days' totals.
+- **Mini window**: the **Mini** button (top right) turns the window into a
+  small bar that stays on top, with a button per machine and Back.
+- **Preview** (Machines tab) shows a connected machine's screen in a small
+  window, about once a second, without switching.
+- **Mouse speed** per machine (Machines, Edit), when one machine's cursor
+  feels slower.
+- **Sound**: Settings can mute each computer while the keyboard is on
+  another one, and unmute it when you come back.
+- **Dim**: Settings can dim the monitors that stay on this PC while you work
+  on another machine.
+- **Phone remote**: Settings, Phone remote: scan the QR code to switch
+  machines, change scenes, lock, wake and set Day/Night from a phone.
 
 ## Monitors tab
 
@@ -125,6 +140,10 @@ are only restored when DeskBridge runs as administrator too.
 - **Startup**: start the link when DeskBridge opens; start with Windows.
 - **Administrator mode**: see below.
 - **Language**: English or Portuguese, or the same as Windows.
+- **Health check**: **Check everything** looks at the connections, monitors,
+  hotkey and versions, and offers a fix next to each problem (for example
+  **Allow through the firewall**). **Run setup again** reopens the setup
+  wizard.
 - **Bug reports**: **Open log folder** shows `deskbridge.log`; **Copy
   diagnostics** copies versions, settings (without fingerprints or
   addresses) and the last 200 log lines.
@@ -166,6 +185,9 @@ are only restored when DeskBridge runs as administrator too.
 
 ## Troubleshooting
 
+- **Start with Settings, Check everything**: it names the likely cause and
+  offers a fix. In the Log tab, known errors have an explanation under them.
+
 - **No monitors listed**: turn on DDC/CI in the monitor's menu and press
   Refresh. Some docks and adapters block DDC.
 - **"Windows no longer sees this monitor"**: it is showing another computer.
@@ -183,6 +205,8 @@ are only restored when DeskBridge runs as administrator too.
   input can be flagged by security software.
 - **Reporting a bug**: Settings, **Copy diagnostics**, and paste it in the
   issue (or attach `deskbridge.log`).
+- **Clipboard history** (Files tab): the last texts copied on any machine,
+  kept in memory only. Passwords from password managers are left out.
 
 ## Security
 

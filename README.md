@@ -46,6 +46,8 @@ it is showing.
 | ![Monitors tab with inputs per machine, brightness and scenes](docs/images/monitors.png) | ![Files tab with a finished and a running transfer](docs/images/files.png) |
 | **Settings** | **Help (built in, searchable)** |
 | ![Settings tab](docs/images/settings.png) | ![Help tab](docs/images/help.png) |
+| **Setup wizard** | **Health check** |
+| ![Setup wizard, pairing step](docs/images/setup.png) | ![Health check in Settings](docs/images/health.png) |
 
 The interface is also in Portuguese:
 
@@ -90,6 +92,9 @@ ThinkVision E24-29, and the link between a PC and a laptop works.
 | Back hotkey, wake on shortcut, edges paused in full-screen apps | Implemented (0.7) |
 | Brightness/contrast with Day/Night, monitor scenes, input tester, switch repair | Implemented (0.7) |
 | Pairing codes, settings export/import, copy diagnostics | Implemented (0.7) |
+| Setup wizard, health check with fixes, explained errors | Implemented (0.8) |
+| Mini window, time per machine, mouse speed, mute while away, dimming | Implemented (0.8) |
+| Phone remote, live preview, shared clipboard history | Implemented (0.8) |
 | UAC prompts and the lock screen (needs a SYSTEM service) | Not planned for now |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for what is next.
@@ -122,6 +127,8 @@ and publishes both. Installed copies pick the new version up automatically.
 
 ## Documentation
 
+- [Test plan](docs/TEST-PLAN.md) and [test scripts](scripts/test/README.md)
+  for a real PC and laptop
 - [Help](docs/HELP.md): the in-app guide (also the app's Help tab); in
   Portuguese: [docs/HELP.pt.md](docs/HELP.pt.md)
 - [Usage guide](docs/USAGE.md): setup, pairing, input codes, troubleshooting
